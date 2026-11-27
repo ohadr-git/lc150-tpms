@@ -32,17 +32,21 @@
 
     /* HEADER */
     header {
-      background: var(--card-bg); height: 50px; min-height: 50px; display: flex;
-      align-items: center; justify-content: space-between; padding: 0 14px;
+      background: var(--card-bg); min-height: 50px; display: flex;
+      align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px;
       border-bottom: 1px solid var(--card-border); flex-shrink: 0; z-index: 10;
     }
-    .brand-title { font-size: 13px; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 145px; }
-    .version-pill {
-      font-size: 10px; font-weight: 800; padding: 3px 7px; border-radius: 6px;
-      background: rgba(136, 150, 171, 0.14); color: var(--text-muted);
-      border: 1px solid var(--card-border); font-family: monospace; letter-spacing: 0.3px;
+    .brand-title {
+      font-size: 12px; font-weight: 800; letter-spacing: 0.4px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
     }
-    .header-pills { display: flex; gap: 8px; align-items: center; }
+    .version-pill {
+      font-size: 10px; font-weight: 800; padding: 3px 6px; border-radius: 6px;
+      background: rgba(136, 150, 171, 0.16); color: var(--text-main);
+      border: 1px solid var(--card-border); font-family: monospace;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .header-pills { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
     .mode-pill {
       font-size: 10px; font-weight: 800; padding: 4px 8px; border-radius: 6px;
       background: #1e293b; color: var(--text-muted); cursor: pointer; border: 1px solid var(--card-border);
@@ -367,6 +371,7 @@
     }
 
     const APP_VERSION = "v1.2-live-sdr";
+    document.getElementById("app-version").textContent = APP_VERSION;
     const UART_SVC = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_RX  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_TX  = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
