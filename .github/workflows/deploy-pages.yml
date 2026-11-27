@@ -15,11 +15,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Print runtime versions
+        run: |
+          python3 --version
+          node --version
+
+      - name: Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: JS unit tests
+        run: node --test tests/js/
+
+  build:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Stamp build SHA
+        run: sed -i "s/__BUILD__/${GITHUB_SHA::7}/g" web/version.js web/sw.js
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

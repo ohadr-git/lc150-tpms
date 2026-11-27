@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+### Removed
+- Removed all simulation code (`--mock`, `TPMS_MOCK`, `SIM:DEFLATE_STEP`, `SIM:TOGGLE_MODE`, fake default sensor IDs). The prior simulation build is preserved on branch `archive/simulation`.
+
+### Added
+- Split pure domain logic into `daemon/tpms_core.py` and centralized runtime constants in `daemon/tuning.py`.
+- Protocol v2 (`config`, `state`, `wizard`, `heard`, `ack`) documented in `docs/PROTOCOL.md`.
+- Wake-aware, confirmation-based pairing wizard with per-wheel skip and reject.
+- Single-source tire status evaluator (`UNPAIRED`, `NO_SIGNAL`, `OK`, `STALE`, `NO_THRESHOLD`, `WARN`, `ALERT`, off-road `SPREAD`).
+- Main-loop BLE `Outbox`, byte-safe UTF-8 `RxLineBuffer`, and `rtl_433` stderr/startup-grace supervision.
+- Unit test suites for Python (`tests/test_*.py`) and JS (`tests/js/core.test.js`), plus CI test gate and build SHA stamping.
+
 ## [v1.2-live-sdr] - feat/live-sdr-integration
 ### Added
 - Live 433.92 MHz RTL-SDR telemetry worker (`rtl_433_worker`) with automatic process supervision and restart.

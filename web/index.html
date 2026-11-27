@@ -19,7 +19,7 @@
       --alert: #ef4444;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
-    
+
     html, body {
       background: var(--bg);
       color: var(--text-main);
@@ -56,6 +56,12 @@
     .status-connected { background: rgba(34, 197, 94, 0.2); color: var(--ok); }
     .status-disconnected { background: rgba(239, 68, 68, 0.2); color: var(--alert); }
 
+    .proto-banner {
+      display: none; width: 100%; background: var(--alert); color: #fff;
+      font-size: 12px; font-weight: 800; text-align: center; padding: 8px 12px; flex-shrink: 0;
+    }
+    .proto-banner.active { display: block; }
+
     /* VIEWPORT CONTAINER */
     #viewport-container {
       flex: 1; position: relative; width: 100%; max-width: 500px; margin: 0 auto;
@@ -72,6 +78,13 @@
       position: relative; z-index: 2; width: 100%; height: 100%;
       display: grid; gap: 10px; align-items: center;
     }
+    .grid-canvas.nolink { opacity: 0.45; filter: grayscale(0.8); }
+    .nolink-label {
+      display: none; position: absolute; z-index: 5; background: rgba(11, 14, 20, 0.9);
+      border: 1px solid var(--alert); color: var(--alert); font-size: 13px; font-weight: 900;
+      padding: 6px 14px; border-radius: 8px; letter-spacing: 1px; pointer-events: none;
+    }
+    .grid-canvas.nolink ~ .nolink-label { display: block; }
 
     .layout-5W { grid-template-columns: 1fr 100px 1fr; grid-template-rows: 1fr 1fr 75px; }
     .layout-5W #card-FL { grid-column: 1; grid-row: 1; }
@@ -103,12 +116,17 @@
     }
     .tire-card:active { transform: scale(0.97); }
     .tire-card.ok { border-color: var(--ok); }
-    .tire-card.waiting { border-color: var(--card-border); opacity: 0.78; }
     .tire-card.offroad { border-color: var(--offroad); box-shadow: 0 0 12px rgba(0, 180, 255, 0.4); }
     .tire-card.warn { border-color: var(--warn); box-shadow: 0 0 12px rgba(234, 179, 8, 0.35); }
     .tire-card.alert { border-color: var(--alert); box-shadow: 0 0 14px rgba(239, 68, 68, 0.5); }
+    .tire-card.stale { border-color: var(--warn); opacity: 0.82; }
+    .tire-card.nothreshold { border-color: var(--warn); }
+    .tire-card.nosignal { border-color: var(--card-border); opacity: 0.78; }
+    .tire-card.unpaired { border-color: var(--card-border); opacity: 0.65; }
 
-    .card-hdr { font-size: 10px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; }
+    .card-hdr { font-size: 10px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; display: flex; justify-content: space-between; }
+    .card-reason { font-size: 9px; font-weight: 800; color: var(--warn); }
+    .tire-card.alert .card-reason { color: var(--alert); }
     .card-val { font-size: 28px; font-weight: 900; line-height: 1.05; margin: 3px 0; }
     .card-unit { font-size: 11px; font-weight: 700; color: var(--text-muted); margin-left: 2px; }
     .card-ftr { font-size: 11px; color: var(--text-muted); font-weight: 600; display: flex; justify-content: space-between; }
@@ -122,6 +140,7 @@
       flex: 1; background: #232d3f; border: none; color: white; padding: 12px 6px;
       font-size: 11px; font-weight: 800; border-radius: 8px; cursor: pointer; text-transform: uppercase;
     }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.btn-primary { background: #22c55e; color: #000; }
     button.btn-offroad { background: #00b4ff; color: #000; }
     button.btn-menu { background: #334155; }
@@ -148,6 +167,8 @@
       width: 100%; background: #0b0e14; border: 1px solid var(--card-border); color: #fff;
       padding: 10px; border-radius: 8px; font-size: 13px; font-weight: 600;
     }
+    .form-check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12px; font-weight: 700; }
+    .form-check input { width: auto; }
     .pill-group { display: flex; gap: 6px; margin-top: 4px; }
     .pill-opt {
       flex: 1; text-align: center; padding: 8px 4px; background: #1e293b; border-radius: 6px;
@@ -156,42 +177,34 @@
     .pill-opt.selected { background: var(--offroad); color: #000; }
 
     .sdr-stream-box {
-      background: #0b0e14;
-      border: 1px solid var(--card-border);
-      border-radius: 10px;
-      padding: 8px 10px;
-      margin-bottom: 14px;
-      text-align: left;
+      background: #0b0e14; border: 1px solid var(--card-border); border-radius: 10px;
+      padding: 8px 10px; margin-bottom: 12px; text-align: left;
     }
     .sdr-stream-hdr {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 10px;
-      font-weight: 800;
-      color: var(--offroad);
-      margin-bottom: 6px;
-      letter-spacing: 0.4px;
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 10px; font-weight: 800; color: var(--offroad); margin-bottom: 6px; letter-spacing: 0.4px;
     }
     .sdr-stream-log {
-      font-family: monospace;
-      font-size: 11px;
-      line-height: 1.35;
-      color: #cbd5e1;
-      max-height: 110px;
-      overflow-y: auto;
-      word-break: break-all;
-      white-space: pre-wrap;
+      font-family: monospace; font-size: 11px; line-height: 1.35; color: #cbd5e1;
+      max-height: 95px; overflow-y: auto; word-break: break-all; white-space: pre-wrap;
     }
-    .sdr-stream-empty {
-      color: var(--text-muted);
-      font-style: italic;
+    .sdr-stream-empty { color: var(--text-muted); font-style: italic; }
+
+    .cand-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; text-align: left; }
+    .cand-card {
+      background: #0b0e14; border: 1px solid var(--card-border); border-radius: 10px; padding: 10px;
     }
+    .cand-card.proposed { border-color: var(--ok); box-shadow: 0 0 8px rgba(34, 197, 94, 0.35); }
+    .cand-meta { font-family: monospace; font-size: 11px; color: var(--text-muted); margin: 4px 0 8px 0; }
+    .cand-actions { display: flex; gap: 6px; }
+    .cand-actions button { padding: 8px 6px; font-size: 10px; }
+
     .sensor-item {
       display: flex; align-items: center; justify-content: space-between;
       background: #0b0e14; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--card-border);
       margin-bottom: 6px; font-size: 12px;
     }
+    .err-msg { color: var(--alert); font-size: 11px; font-weight: 700; margin-bottom: 8px; text-align: center; }
   </style>
 </head>
 <body>
@@ -199,38 +212,55 @@
   <!-- HEADER -->
   <header>
     <div class="brand-title" id="brand-lbl">LAND CRUISER 150</div>
-    <div class="version-pill" id="app-version">v1.2-live-sdr</div>
+    <div class="version-pill" id="app-version">--</div>
     <div class="header-pills">
       <div class="mode-pill" id="pill-mode">HIGHWAY</div>
       <div class="status-badge status-disconnected" id="ble-badge">OFFLINE</div>
     </div>
   </header>
 
+  <div class="proto-banner" id="proto-banner"></div>
+
   <!-- VIEWPORT -->
   <div id="viewport-container">
     <img id="chassis-img" src="assets/lc150_2015.svg" alt="Vehicle">
     <div class="grid-canvas layout-5W" id="canvas-grid"></div>
+    <div class="nolink-label">NO LINK</div>
   </div>
 
   <!-- ACTION BAR -->
   <footer>
     <button class="btn-primary" id="btn-ble">CONNECT</button>
-    <button class="btn-offroad" id="btn-mode-toggle">OFF-ROAD</button>
+    <button class="btn-offroad" id="btn-mode-toggle">MODE</button>
     <button class="btn-menu" id="btn-menu-open">MENU</button>
   </footer>
+
+  <!-- DRIVE MODE SHEET -->
+  <div class="modal" id="modal-mode">
+    <div class="modal-box">
+      <div class="modal-hdr">DRIVE MODE</div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <button id="mode-btn-auto" style="padding:14px;">AUTO</button>
+        <button id="mode-btn-highway" style="padding:14px;">HIGHWAY</button>
+        <button id="mode-btn-offroad" class="btn-offroad" style="padding:14px;">OFF-ROAD</button>
+      </div>
+      <button id="mode-btn-close" style="width:100%; margin-top:16px;">CLOSE</button>
+    </div>
+  </div>
 
   <!-- READ-ONLY SENSOR INSPECTOR -->
   <div class="modal" id="modal-sensor-info">
     <div class="modal-box">
-      <div class="modal-hdr" id="info-wheel-title">FRONT LEFT TELEMETRY</div>
+      <div class="modal-hdr" id="info-wheel-title">TELEMETRY</div>
       <div class="sheet-row"><span class="sheet-label">BONDED SENSOR HEX ID</span><span class="sheet-val" id="info-sensor-id">--</span></div>
+      <div class="sheet-row"><span class="sheet-label">STATUS</span><span class="sheet-val" id="info-status">--</span></div>
       <div class="sheet-row"><span class="sheet-label">LIVE PRESSURE</span><span class="sheet-val" id="info-psi">--</span></div>
       <div class="sheet-row"><span class="sheet-label">TEMPERATURE</span><span class="sheet-val" id="info-temp">--</span></div>
-      <div class="sheet-row"><span class="sheet-label">SENSOR BATTERY</span><span class="sheet-val" id="info-bat" style="color:var(--ok);">--</span></div>
+      <div class="sheet-row"><span class="sheet-label">SENSOR BATTERY</span><span class="sheet-val" id="info-bat">--</span></div>
       <div class="sheet-row"><span class="sheet-label">SIGNAL RSSI</span><span class="sheet-val" id="info-rssi">--</span></div>
       <div class="sheet-row"><span class="sheet-label">LAST PACKET RECEIVED</span><span class="sheet-val" id="info-last-seen">Waiting...</span></div>
       <p style="font-size:11px; color:var(--text-muted); margin: 14px 0 16px 0; text-align:center;">
-        Sensor pairing and tire rotation actions are managed strictly inside Vehicle Profiles.
+        Sensor pairing and tire rotation actions are managed inside Vehicle Profiles.
       </p>
       <button id="btn-close-sensor-info" style="width:100%;">CLOSE</button>
     </div>
@@ -261,14 +291,14 @@
   <!-- PROFILE SENSOR & THRESHOLD HUB -->
   <div class="modal" id="modal-profile-hub">
     <div class="modal-box">
-      <div class="modal-hdr" id="hub-profile-name">MANAGE: LAND CRUISER 150</div>
-      
+      <div class="modal-hdr" id="hub-profile-name">MANAGE PROFILE</div>
+
       <button class="btn-primary" id="hub-btn-activate" style="width:100%; margin-bottom:14px; padding:12px;">ACTIVATE THIS PROFILE</button>
 
       <div style="border-top:1px solid var(--card-border); padding-top:12px; margin-bottom:12px;">
         <h4 style="font-size:12px; color:var(--offroad); margin-bottom:8px;">PROFILE SENSOR INVENTORY</h4>
         <div id="hub-sensor-list" style="margin-bottom:10px;"></div>
-        
+
         <div style="display:flex; flex-direction:column; gap:8px;">
           <button id="hub-btn-wizard" style="background:#2563eb; padding:12px;">PAIRING / LEARN WIZARD</button>
           <button id="hub-btn-rotate" style="padding:12px;">TIRE ROTATION TOOL</button>
@@ -277,23 +307,23 @@
       </div>
 
       <div style="border-top:1px solid var(--card-border); padding-top:12px; margin-bottom:14px;">
-        <h4 style="font-size:12px; color:var(--offroad); margin-bottom:8px;">PRESSURE THRESHOLDS</h4>
-        <div class="form-group">
-          <label>HIGHWAY TARGET (PSI)</label>
-          <input type="number" id="hub-th-target" step="0.5">
+        <h4 style="font-size:12px; color:var(--offroad); margin-bottom:8px;">PRESSURE &amp; TEMP THRESHOLDS</h4>
+        <div class="form-group"><label>HIGHWAY TARGET (PSI)</label><input type="number" id="hub-th-target" step="0.5"></div>
+        <div class="form-group"><label>HIGHWAY CHECK WARN (PSI)</label><input type="number" id="hub-th-check" step="0.5"></div>
+        <div class="form-group"><label>HIGHWAY LOW ALARM (PSI)</label><input type="number" id="hub-th-low" step="0.5"></div>
+        <div class="form-group"><label>TEMP WARN (°C)</label><input type="number" id="hub-th-temp" step="1"></div>
+        <div class="form-check" id="hub-offroad-toggle-row">
+          <input type="checkbox" id="hub-th-offroad-enabled">
+          <label for="hub-th-offroad-enabled">OFF-ROAD MODE ENABLED</label>
         </div>
-        <div class="form-group">
-          <label>HIGHWAY LOW ALARM (PSI)</label>
-          <input type="number" id="hub-th-low" step="0.5">
+        <div id="hub-offroad-fields">
+          <div class="form-group"><label>OFF-ROAD TARGET (PSI)</label><input type="number" id="hub-th-offroad" step="0.5"></div>
+          <div class="form-group"><label>TRAIL MIN SAFE FLOOR (PSI)</label><input type="number" id="hub-th-floor" step="0.5"></div>
+          <div class="form-group"><label>OFF-ROAD AUTO ENTER (PSI)</label><input type="number" id="hub-th-enter" step="0.5"></div>
+          <div class="form-group"><label>OFF-ROAD AUTO EXIT (PSI)</label><input type="number" id="hub-th-exit" step="0.5"></div>
+          <div class="form-group"><label>TRAIL MAX DELTA / SPREAD (PSI)</label><input type="number" id="hub-th-delta" step="0.5"></div>
         </div>
-        <div class="form-group">
-          <label>OFF-ROAD TARGET (PSI)</label>
-          <input type="number" id="hub-th-offroad" step="0.5">
-        </div>
-        <div class="form-group">
-          <label>TRAIL MIN SAFE FLOOR (PSI)</label>
-          <input type="number" id="hub-th-floor" step="0.5">
-        </div>
+        <div class="err-msg" id="hub-th-error"></div>
         <button class="btn-primary" id="hub-btn-save-thresholds" style="width:100%;">SAVE THRESHOLDS</button>
       </div>
 
@@ -307,17 +337,19 @@
     <div class="modal-box" style="text-align:center;">
       <div class="sdr-stream-box" id="wiz-sdr-stream-box">
         <div class="sdr-stream-hdr">
-          <span>LIVE 433.92 MHZ SDR STREAM</span>
-          <span id="wiz-sdr-count">0 RX</span>
+          <span>LIVE 433.92 MHZ HEARD SENSORS</span>
+          <span id="wiz-sdr-count">0 HEARD</span>
         </div>
-        <div class="sdr-stream-log" id="wiz-sdr-stream-log"><span class="sdr-stream-empty">Waiting for SDR RF/bit frames...</span></div>
+        <div class="sdr-stream-log" id="wiz-sdr-stream-log"></div>
       </div>
-      <h4 style="color:var(--offroad); margin-bottom:6px;" id="wiz-profile-title">LAND CRUISER 150 CALIBRATION</h4>
-      <h2 id="wiz-step-name" style="margin-bottom:10px;">FRONT LEFT</h2>
-      <p style="font-size:12px; color:var(--text-muted); margin-bottom:18px;">
-        Bleed ~2-3 PSI from this tire to trigger burst transmit and automatically bond its sensor ID.
+      <h4 style="color:var(--offroad); margin-bottom:4px;" id="wiz-profile-title">CALIBRATION</h4>
+      <h2 id="wiz-step-name" style="margin-bottom:4px;">STEP 1</h2>
+      <div id="wiz-idle-countdown" style="font-size:11px; color:var(--text-muted); margin-bottom:8px;"></div>
+      <p style="font-size:12px; color:var(--text-muted); margin-bottom:12px;">
+        Let air out of this tire for about 10 seconds (at least 2–3 psi). Its sensor should appear below.
       </p>
-      <button class="btn-primary" id="btn-sim-step" style="width:100%; margin-bottom:8px; padding:12px 0; display:none;">SIMULATE SENSOR DETECT</button>
+      <div class="cand-list" id="wiz-candidates"></div>
+      <button id="btn-wiz-skip" style="width:100%; margin-bottom:8px; background:#334155;">SKIP WHEEL</button>
       <button id="btn-wiz-cancel" style="width:100%; background:var(--alert);">CANCEL</button>
     </div>
   </div>
@@ -329,11 +361,7 @@
       <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px; text-align:center;">
         Re-maps sensor positions digitally for this specific profile.
       </p>
-      <div style="display:flex; flex-direction:column; gap:8px;">
-        <button id="btn-rot-front-back" style="padding:12px;">FRONT &lt;-&gt; REAR SWAP</button>
-        <button id="btn-rot-x-cross" style="padding:12px;">X-PATTERN CROSS SWAP</button>
-        <button id="btn-rot-spare" style="padding:12px;">5-WHEEL SPARE ROTATION</button>
-      </div>
+      <div id="rot-buttons" style="display:flex; flex-direction:column; gap:8px;"></div>
       <button id="btn-close-rot" style="width:100%; margin-top:16px;">BACK</button>
     </div>
   </div>
@@ -348,8 +376,9 @@
       </div>
       <div class="form-group">
         <label>SENSOR HEX ID (6 OR 8 CHARACTERS)</label>
-        <input type="text" id="bind-sensor-hex" placeholder="e.g. 04D3C1" maxlength="8">
+        <input type="text" id="bind-sensor-hex" placeholder="e.g. FB0A43E7" maxlength="8">
       </div>
+      <div class="err-msg" id="bind-error"></div>
       <button class="btn-primary" id="btn-save-manual-bind" style="width:100%; margin-bottom:8px;">BOND SENSOR ID</button>
       <button id="btn-close-manual-bind" style="width:100%;">BACK</button>
     </div>
@@ -365,12 +394,7 @@
       </div>
       <div class="form-group">
         <label>CHASSIS ARCHITECTURE</label>
-        <select id="new-prof-layout">
-          <option value="5W">5-Wheel (4 Wheels + Spare)</option>
-          <option value="4W">4-Wheel (Standard Passenger)</option>
-          <option value="2W_MOTO">2-Wheel (Motorcycle / Dirt Bike)</option>
-          <option value="2W_TRAILER">2-Wheel (Axle Trailer)</option>
-        </select>
+        <select id="new-prof-layout"></select>
       </div>
       <div class="form-group">
         <label>TARGET PRESSURE (PSI)</label>
@@ -404,127 +428,98 @@
     </div>
   </div>
 
+  <script src="version.js"></script>
+  <script src="core.js"></script>
   <script>
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
+    let swReloaded = false;
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+        .then((reg) => { try { reg.update(); } catch (e) {} })
+        .catch(() => {});
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!swReloaded) {
+          swReloaded = true;
+          window.location.reload();
+        }
+      });
     }
 
-    const APP_VERSION = "v1.2-live-sdr";
-    document.getElementById("app-version").textContent = APP_VERSION;
+    const versionPill = document.getElementById("app-version");
+    versionPill.textContent = APP_BUILD;
+    versionPill.title = "app " + APP_BUILD + " · pi --";
+
     const UART_SVC = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_RX  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_TX  = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
     let bleDevice = null;
     let rxChar = null;
-    let streamBuffer = "";
-    let activeData = null;
+    let lineDecoder = null;
+    let bleConnected = false;
+    let lastMsgAt = null;
+
+    let latestConfig = null;
+    let latestState = null;
+    let latestWizard = null;
+    let protoMismatch = false;
+
     let targetProfileId = null;
-    const sdrStreamEntries = [];
-    let sdrRxTotal = 0;
+    let hubLoadedProfileId = null;
+    let pendingCreatedProfileId = null;
 
-    function appendSdrStreamLine(text) {
-      if (!text) return;
-      const now = new Date();
-      const ts = now.toTimeString().split(" ")[0];
-      sdrRxTotal += 1;
-      sdrStreamEntries.unshift(`[${ts}] ${text}`);
-      if (sdrStreamEntries.length > 25) sdrStreamEntries.pop();
-      renderSdrStreamBox();
-    }
-
-    function hexToBits(hexStr) {
-      const clean = String(hexStr || "").replace(/[^0-9a-fA-F]/g, "");
-      if (!clean) return "";
-      let bits = "";
-      for (let i = 0; i < clean.length; i += 2) {
-        const byteHex = clean.slice(i, i + 2);
-        const val = parseInt(byteHex, 16);
-        if (!isNaN(val)) {
-          bits += (bits ? " " : "") + val.toString(2).padStart(8, "0");
-        }
-      }
-      return bits;
-    }
-
-    let lastStreamFingerprint = "";
-    function recordSdrStreamFromPayload(data) {
-      if (!data || typeof data !== "object") return;
-      const candidate = data.sdr_stream || data.bitstream || data.bits || data.raw_bits || data.raw_frame || data.raw_hex || data.last_rx;
-      if (Array.isArray(candidate)) {
-        candidate.forEach((item) => {
-          if (typeof item === "string") appendSdrStreamLine(item);
-          else if (item && typeof item === "object") {
-            const label = item.bits || item.bitstream || item.hex || item.raw || item.id || JSON.stringify(item);
-            appendSdrStreamLine(label);
-          }
-        });
-        return;
-      }
-      if (typeof candidate === "string" && candidate.trim()) {
-        appendSdrStreamLine(candidate.trim());
-        return;
-      }
-      if (data.last_packet && typeof data.last_packet === "object") {
-        const p = data.last_packet;
-        const bits = p.bits || p.bitstream || hexToBits(p.raw_hex || p.hex || p.payload);
-        const summary = [
-          p.sensor_id ? `ID:${p.sensor_id}` : "",
-          p.psi !== undefined && p.psi !== null ? `${p.psi}PSI` : "",
-          bits ? `BITS:${bits}` : (p.raw_hex || p.hex || "")
-        ].filter(Boolean).join(" | ");
-        if (summary) {
-          appendSdrStreamLine(summary);
-          return;
-        }
-      }
-      if (data.tires && typeof data.tires === "object") {
-        const parts = [];
-        for (const [w, t] of Object.entries(data.tires)) {
-          if (t && (t.psi !== null && t.psi !== undefined || t.last_seen_sec !== null && t.last_seen_sec !== undefined)) {
-            parts.push(`${w}:${t.psi ?? "--"}psi(${t.sensor_id || "?"})`);
-          }
-        }
-        const fp = parts.join(",");
-        if (fp && fp !== lastStreamFingerprint) {
-          lastStreamFingerprint = fp;
-          appendSdrStreamLine(`RF/PKT: ${parts.join(" | ")}`);
-        }
-      }
-    }
-
-    function renderSdrStreamBox() {
-      const logEl = document.getElementById("wiz-sdr-stream-log");
-      const countEl = document.getElementById("wiz-sdr-count");
-      if (!logEl || !countEl) return;
-      countEl.textContent = `${sdrRxTotal} RX`;
-      if (sdrStreamEntries.length === 0) {
-        logEl.innerHTML = `<span class="sdr-stream-empty">Waiting for SDR RF/bit frames...</span>`;
-      } else {
-        logEl.textContent = sdrStreamEntries.join("\n");
-      }
-    }
     let pressureUnit = localStorage.getItem("tpms_unit_p") || "PSI";
     let tempUnit = localStorage.getItem("tpms_unit_t") || "C";
 
-    function formatPressure(psi) {
-      if (psi === null || psi === undefined || isNaN(psi)) return "--";
-      if (pressureUnit === "BAR") return (psi * 0.0689476).toFixed(2);
-      if (pressureUnit === "KPA") return Math.round(psi * 6.89476);
-      return Number(psi).toFixed(1);
+    function updateVersionTitle() {
+      const piBuild = (latestConfig && latestConfig.build) ? latestConfig.build : "--";
+      versionPill.textContent = APP_BUILD;
+      versionPill.title = "app " + APP_BUILD + " · pi " + piBuild;
     }
-    function formatTemp(c) {
-      if (c === null || c === undefined || isNaN(c)) return "--";
-      if (tempUnit === "F") return Math.round((c * 9/5) + 32);
-      return Math.round(c);
+
+    function showProtoBanner(outcome, protoNum) {
+      const banner = document.getElementById("proto-banner");
+      if (outcome === "ok") {
+        protoMismatch = false;
+        banner.classList.remove("active");
+        banner.textContent = "";
+        return;
+      }
+      protoMismatch = true;
+      if (outcome === "pi_older") {
+        banner.textContent = "Pi software is older than this app (protocol " + protoNum + "). Update the Pi.";
+      } else {
+        banner.textContent = "This app is older than the Pi software. Connect to the internet and reopen the app.";
+      }
+      banner.classList.add("active");
     }
+
+    function updateLinkUi() {
+      const grid = document.getElementById("canvas-grid");
+      const badge = document.getElementById("ble-badge");
+      const ls = linkState(lastMsgAt, Date.now(), bleConnected);
+      if (ls === "nolink") {
+        grid.classList.add("nolink");
+        badge.className = "status-badge status-disconnected";
+        badge.textContent = bleConnected ? "NO LINK" : "OFFLINE";
+      } else {
+        grid.classList.remove("nolink");
+        badge.className = "status-badge status-connected";
+        if (latestState && latestState.sdr && latestState.sdr.healthy === false) {
+          badge.textContent = "SDR ERR";
+        } else {
+          badge.textContent = "LIVE SDR";
+        }
+      }
+    }
+
+    setInterval(updateLinkUi, 1000);
 
     function onBleDisconnected() {
       rxChar = null;
-      streamBuffer = "";
-      document.getElementById("ble-badge").className = "status-badge status-disconnected";
-      document.getElementById("ble-badge").textContent = "OFFLINE";
+      bleConnected = false;
+      if (lineDecoder) lineDecoder.reset();
       document.getElementById("btn-ble").textContent = "CONNECT";
+      updateLinkUi();
     }
 
     async function toggleConnect() {
@@ -549,29 +544,23 @@
         rxChar = await service.getCharacteristic(UART_RX);
         const txChar = await service.getCharacteristic(UART_TX);
 
+        lineDecoder = createLineDecoder();
         await txChar.startNotifications();
-        streamBuffer = "";
         txChar.addEventListener("characteristicvaluechanged", (e) => {
-          streamBuffer += new TextDecoder().decode(e.target.value);
-          let idx;
-          while ((idx = streamBuffer.indexOf("\n")) >= 0) {
-            const line = streamBuffer.substring(0, idx).trim();
-            streamBuffer = streamBuffer.substring(idx + 1);
-            if (line) {
-              try {
-                const parsed = JSON.parse(line);
-                recordSdrStreamFromPayload(parsed);
-                render(parsed);
-              } catch(err) {
-                appendSdrStreamLine(line);
-              }
+          const lines = lineDecoder.push(e.target.value);
+          for (const line of lines) {
+            try {
+              const msg = JSON.parse(line);
+              handleMessage(msg);
+            } catch (err) {
+              console.warn("Invalid JSON line:", err);
             }
           }
         });
 
-        document.getElementById("ble-badge").className = "status-badge status-connected";
-        document.getElementById("ble-badge").textContent = "LIVE";
+        bleConnected = true;
         document.getElementById("btn-ble").textContent = "DISCONNECT";
+        updateLinkUi();
         sendCmd("PING");
       } catch (err) {
         console.error("BLE fail:", err);
@@ -590,249 +579,453 @@
           const chunk = data.slice(i, i + 20);
           if (rxChar.writeValueWithoutResponse) await rxChar.writeValueWithoutResponse(chunk);
           else await rxChar.writeValue(chunk);
-          if (i + 20 < data.length) await new Promise(r => setTimeout(r, 20));
+          if (i + 20 < data.length) await new Promise((r) => setTimeout(r, 20));
         }
-      } catch(e) { console.error("sendCmd err:", e); }
+      } catch (e) {
+        console.error("sendCmd err:", e);
+      }
     }
 
-    function render(data) {
-      activeData = data;
-
-      const badge = document.getElementById("ble-badge");
-      if (data.mock_mode) {
-        badge.textContent = "MOCK";
-      } else if (data.sdr_healthy === false) {
-        badge.textContent = "SDR ERR";
-      } else {
-        badge.textContent = "LIVE SDR";
-      }
-
-      if (data.state === "WIZARD") {
-        document.getElementById("modal-wiz").classList.add("active");
-        document.getElementById("wiz-profile-title").textContent = `${data.wizard_profile_name.toUpperCase()} CALIBRATION`;
-        document.getElementById("wiz-step-name").textContent = `STEP ${data.step_num}/${data.total_steps}: ${data.step}`;
-        document.getElementById("btn-sim-step").style.display = data.mock_mode ? "block" : "none";
-        renderSdrStreamBox();
+    function handleMessage(msg) {
+      lastMsgAt = Date.now();
+      const kind = routeMessage(msg);
+      if (kind === "proto1") {
+        showProtoBanner(checkProto(1, APP_PROTO), 1);
+        updateLinkUi();
         return;
       }
-      document.getElementById("modal-wiz").classList.remove("active");
+      if (kind === "config") {
+        showProtoBanner(checkProto(msg.proto, APP_PROTO), msg.proto);
+        latestConfig = msg;
+        updateVersionTitle();
+        if (pendingCreatedProfileId && getProfileById(pendingCreatedProfileId)) {
+          const newId = pendingCreatedProfileId;
+          pendingCreatedProfileId = null;
+          openProfileHub(newId);
+        } else if (targetProfileId && document.getElementById("modal-profile-hub").classList.contains("active")) {
+          refreshProfileHub(hubLoadedProfileId !== targetProfileId);
+        }
+        renderState();
+      } else if (kind === "state") {
+        latestState = msg;
+        if (msg.app_state !== "WIZARD") {
+          document.getElementById("modal-wiz").classList.remove("active");
+        }
+        renderState();
+      } else if (kind === "wizard") {
+        latestWizard = msg;
+        renderWizard(msg);
+      } else if (kind === "heard") {
+        renderHeardStream(msg);
+      } else if (kind === "ack") {
+        handleAck(msg);
+      }
+      updateLinkUi();
+    }
 
-      document.getElementById("brand-lbl").textContent = data.name.toUpperCase();
-      document.getElementById("app-version").textContent = data.version || APP_VERSION;
+    function handleAck(ack) {
+      if (ack.cmd === "PROFILE:THRESHOLDS") {
+        const errEl = document.getElementById("hub-th-error");
+        const btn = document.getElementById("hub-btn-save-thresholds");
+        if (ack.ok) {
+          errEl.textContent = "";
+          const origText = "SAVE THRESHOLDS";
+          btn.textContent = "SAVED";
+          btn.style.background = "var(--ok)";
+          btn.style.color = "#000";
+          setTimeout(() => {
+            btn.textContent = origText;
+            btn.style.background = "";
+            btn.style.color = "";
+          }, 1500);
+        } else {
+          errEl.textContent = ack.error || "Failed to save thresholds";
+        }
+      } else if (ack.cmd === "PROFILE:CREATE") {
+        if (ack.ok && ack.id) {
+          if (getProfileById(ack.id)) {
+            openProfileHub(ack.id);
+          } else {
+            pendingCreatedProfileId = ack.id;
+          }
+        } else if (!ack.ok) {
+          alert(ack.error || "Could not create profile");
+        }
+      } else if (ack.cmd === "PROFILE:SENSOR:MANUAL_BIND") {
+        const errEl = document.getElementById("bind-error");
+        if (ack.ok) {
+          errEl.textContent = "";
+          document.getElementById("bind-sensor-hex").value = "";
+          openProfileHub(targetProfileId);
+        } else {
+          errEl.textContent = ack.error || "Bind failed";
+        }
+      } else if (!ack.ok && ack.error) {
+        alert(ack.cmd + ": " + ack.error);
+      }
+    }
+
+    function getProfileById(pid) {
+      if (!latestConfig || !latestConfig.profiles) return null;
+      return latestConfig.profiles.find((p) => p.id === pid) || null;
+    }
+
+    function renderState() {
+      if (!latestState || !latestConfig) return;
+      const prof = getProfileById(latestState.active_profile);
+      if (!prof) return;
+
+      document.getElementById("brand-lbl").textContent = prof.name.toUpperCase();
       const pillMode = document.getElementById("pill-mode");
-      pillMode.textContent = data.mode;
-      pillMode.className = data.mode === "OFFROAD" ? "mode-pill offroad" : "mode-pill";
+      const modeLabel = latestState.mode_source === "MANUAL"
+        ? latestState.mode + " MANUAL"
+        : latestState.mode;
+      pillMode.textContent = modeLabel;
+      pillMode.className = latestState.mode === "OFFROAD" ? "mode-pill offroad" : "mode-pill";
 
-      if (data.asset) document.getElementById("chassis-img").src = `assets/${data.asset}.svg`;
+      if (prof.asset) {
+        document.getElementById("chassis-img").src = "assets/" + prof.asset + ".svg";
+      }
 
       const grid = document.getElementById("canvas-grid");
-      const targetClass = `grid-canvas layout-${data.layout}`;
-      if (grid.className !== targetClass) grid.className = targetClass;
+      const isNoLink = grid.classList.contains("nolink");
+      grid.className = "grid-canvas layout-" + prof.layout + (isNoLink ? " nolink" : "");
+      grid.replaceChildren();
 
-      grid.innerHTML = "";
-      for (const [wKey, tData] of Object.entries(data.tires)) {
+      for (const wKey of prof.wheels) {
+        const tData = (latestState.tires && latestState.tires[wKey]) || {};
         const card = document.createElement("div");
-        card.id = `card-${wKey}`;
-        const hasSignal = tData.psi !== null && tData.psi !== undefined;
-        const th = data.thresholds || {};
-        let stateClass = "waiting";
-        if (hasSignal) {
-          const highTemp = th.temp_warn_c && tData.temp !== null && tData.temp !== undefined && tData.temp >= th.temp_warn_c;
-          if (highTemp) {
-            stateClass = "alert";
-          } else if (data.mode === "OFFROAD") {
-            stateClass = (th.trail_min_safe_psi && tData.psi <= th.trail_min_safe_psi) ? "alert" : "offroad";
-          } else {
-            if (th.highway_low_psi && tData.psi <= th.highway_low_psi) stateClass = "alert";
-            else if (th.highway_check_psi && tData.psi <= th.highway_check_psi) stateClass = "warn";
-            else stateClass = "ok";
-          }
+        card.id = "card-" + wKey;
+        const cardClass = protoMismatch ? "nosignal" : statusToCardClass(tData.status, latestState.mode);
+        card.className = "tire-card " + cardClass;
+
+        const hdr = document.createElement("div");
+        hdr.className = "card-hdr";
+        const wSpan = document.createElement("span");
+        wSpan.textContent = wKey.replace("_", " ");
+        hdr.appendChild(wSpan);
+
+        const reasonSpan = document.createElement("span");
+        reasonSpan.className = "card-reason";
+        const reasons = Array.isArray(tData.reasons) ? tData.reasons : [];
+        if (tData.status === "STALE" && tData.last_seen_sec !== null && tData.last_seen_sec !== undefined) {
+          reasonSpan.textContent = "STALE " + tData.last_seen_sec + "s";
+        } else if (reasons.length > 0) {
+          reasonSpan.textContent = reasons[0];
+        } else if (tData.status && tData.status !== "OK") {
+          reasonSpan.textContent = tData.status;
         }
-        card.className = `tire-card ${stateClass}`;
-        card.innerHTML = `
-          <div class="card-hdr">${wKey.replace('_', ' ')}</div>
-          <div class="card-val"><span>${formatPressure(tData.psi)}</span><span class="card-unit">${pressureUnit}</span></div>
-          <div class="card-ftr"><span>${formatTemp(tData.temp)}&deg;${tempUnit}</span><span>ID: ${tData.sensor_id}</span></div>
-        `;
+        hdr.appendChild(reasonSpan);
+
+        const valDiv = document.createElement("div");
+        valDiv.className = "card-val";
+        const pSpan = document.createElement("span");
+        pSpan.textContent = formatPressure(tData.psi, pressureUnit);
+        const uSpan = document.createElement("span");
+        uSpan.className = "card-unit";
+        uSpan.textContent = pressureUnit;
+        valDiv.appendChild(pSpan);
+        valDiv.appendChild(uSpan);
+
+        const ftr = document.createElement("div");
+        ftr.className = "card-ftr";
+        const tSpan = document.createElement("span");
+        tSpan.textContent = formatTemp(tData.temp, tempUnit) + "°" + tempUnit;
+        const idSpan = document.createElement("span");
+        idSpan.textContent = "ID: " + (tData.sensor_id || "UNPAIRED");
+        ftr.appendChild(tSpan);
+        ftr.appendChild(idSpan);
+
+        card.appendChild(hdr);
+        card.appendChild(valDiv);
+        card.appendChild(ftr);
         card.onclick = () => openSensorInfoSheet(wKey, tData);
         grid.appendChild(card);
       }
+    }
 
-      if (targetProfileId && document.getElementById("modal-profile-hub").classList.contains("active")) {
-        refreshProfileHub(false);
+    function renderHeardStream(msg) {
+      const logEl = document.getElementById("wiz-sdr-stream-log");
+      const countEl = document.getElementById("wiz-sdr-count");
+      const sensors = Array.isArray(msg.sensors) ? msg.sensors : [];
+      countEl.textContent = sensors.length + " HEARD";
+      logEl.replaceChildren();
+      if (sensors.length === 0) {
+        const empty = document.createElement("span");
+        empty.className = "sdr-stream-empty";
+        empty.textContent = "Waiting for 433.92 MHz TPMS frames...";
+        logEl.appendChild(empty);
+        return;
+      }
+      const ts = new Date().toTimeString().split(" ")[0];
+      const lines = sensors.map((s) => {
+        const p = s.psi !== null && s.psi !== undefined ? Number(s.psi).toFixed(2) : "--";
+        const t = s.temp !== null && s.temp !== undefined ? Number(s.temp).toFixed(1) : "--";
+        const r = s.rssi !== null && s.rssi !== undefined ? Number(s.rssi).toFixed(1) : "--";
+        const w = s.wheel || "unpaired";
+        return ts + " " + s.sensor_id + " " + p + " psi " + t + "°C " + r + " dBm " + w;
+      });
+      logEl.textContent = lines.join("\n");
+    }
+
+    function renderWizard(wiz) {
+      document.getElementById("modal-wiz").classList.add("active");
+      document.getElementById("wiz-profile-title").textContent = (wiz.profile_name || "VEHICLE").toUpperCase() + " CALIBRATION";
+      document.getElementById("wiz-step-name").textContent = "STEP " + wiz.step_num + "/" + wiz.total_steps + ": " + (wiz.step_wheel || "");
+      document.getElementById("wiz-idle-countdown").textContent = "Auto-cancel in " + wiz.idle_timeout_sec + "s";
+
+      const list = document.getElementById("wiz-candidates");
+      list.replaceChildren();
+      const cands = Array.isArray(wiz.candidates) ? wiz.candidates : [];
+      if (cands.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "sdr-stream-empty";
+        empty.style.fontSize = "12px";
+        empty.textContent = "No candidates heard yet...";
+        list.appendChild(empty);
+        return;
+      }
+      for (const c of cands) {
+        const card = document.createElement("div");
+        card.className = "cand-card" + (c.proposed ? " proposed" : "");
+
+        const title = document.createElement("div");
+        title.style.fontWeight = "800";
+        title.style.fontFamily = "monospace";
+        title.textContent = c.sensor_id + (c.proposed ? " (PROPOSED)" : (c.qualified ? " (QUALIFIED)" : ""));
+
+        const meta = document.createElement("div");
+        meta.className = "cand-meta";
+        const rssiTxt = c.rssi !== null && c.rssi !== undefined ? c.rssi + " dBm" : "--";
+        meta.textContent = "drop " + c.drop_psi + " psi · " + rssiTxt + " · " + c.age_sec + "s ago";
+
+        const actions = document.createElement("div");
+        actions.className = "cand-actions";
+        const btnConfirm = document.createElement("button");
+        btnConfirm.className = "btn-primary";
+        btnConfirm.textContent = "CONFIRM";
+        btnConfirm.onclick = () => sendCmd("WIZARD:CONFIRM:" + c.sensor_id);
+
+        const btnReject = document.createElement("button");
+        btnReject.textContent = "NOT THIS ONE";
+        btnReject.onclick = () => sendCmd("WIZARD:REJECT:" + c.sensor_id);
+
+        actions.appendChild(btnConfirm);
+        actions.appendChild(btnReject);
+        card.appendChild(title);
+        card.appendChild(meta);
+        card.appendChild(actions);
+        list.appendChild(card);
       }
     }
 
     function openSensorInfoSheet(wheel, tData) {
-      document.getElementById("info-wheel-title").textContent = `${wheel.replace('_', ' ')} TELEMETRY`;
-      document.getElementById("info-sensor-id").textContent = tData.sensor_id;
-      document.getElementById("info-psi").textContent = tData.psi !== null ? `${formatPressure(tData.psi)} ${pressureUnit}` : "Waiting for signal";
-      document.getElementById("info-temp").textContent = tData.temp !== null ? `${formatTemp(tData.temp)} °${tempUnit}` : "--";
-      document.getElementById("info-bat").textContent = tData.battery || "--";
-      document.getElementById("info-rssi").textContent = tData.rssi !== null ? `${tData.rssi} dBm` : "--";
-      document.getElementById("info-last-seen").textContent = tData.last_seen_sec !== null ? `${tData.last_seen_sec}s ago` : "No packet yet";
+      document.getElementById("info-wheel-title").textContent = wheel.replace("_", " ") + " TELEMETRY";
+      document.getElementById("info-sensor-id").textContent = tData.sensor_id || "UNPAIRED";
+      const reasons = Array.isArray(tData.reasons) && tData.reasons.length ? " (" + tData.reasons.join(", ") + ")" : "";
+      document.getElementById("info-status").textContent = (tData.status || "--") + reasons;
+      document.getElementById("info-psi").textContent = tData.psi !== null && tData.psi !== undefined
+        ? formatPressure(tData.psi, pressureUnit) + " " + pressureUnit
+        : "Waiting for signal";
+      document.getElementById("info-temp").textContent = tData.temp !== null && tData.temp !== undefined
+        ? formatTemp(tData.temp, tempUnit) + " °" + tempUnit
+        : "--";
+      document.getElementById("info-bat").textContent = tData.battery || "UNKNOWN";
+      document.getElementById("info-rssi").textContent = tData.rssi !== null && tData.rssi !== undefined
+        ? tData.rssi + " dBm"
+        : "--";
+      document.getElementById("info-last-seen").textContent = tData.last_seen_sec !== null && tData.last_seen_sec !== undefined
+        ? tData.last_seen_sec + "s ago"
+        : "No packet yet";
       document.getElementById("modal-sensor-info").classList.add("active");
     }
-    document.getElementById("btn-close-sensor-info").onclick = closeModals;
+
+    function openModeSheet() {
+      const prof = latestState ? getProfileById(latestState.active_profile) : null;
+      const offroadEnabled = Boolean(prof && prof.thresholds && prof.thresholds.offroad_enabled);
+      document.getElementById("mode-btn-offroad").disabled = !offroadEnabled;
+      closeModals();
+      document.getElementById("modal-mode").classList.add("active");
+    }
 
     function openProfileHub(pId) {
       targetProfileId = pId;
+      hubLoadedProfileId = null;
       refreshProfileHub(true);
       closeModals();
       document.getElementById("modal-profile-hub").classList.add("active");
     }
 
-    function refreshProfileHub(updateInputs = false) {
-      if (!activeData || !activeData.profiles) return;
-      const prof = activeData.profiles.find(p => p.id === targetProfileId);
-      if (!prof) return;
+    function updateOffroadFieldsVisibility() {
+      const checked = document.getElementById("hub-th-offroad-enabled").checked;
+      document.getElementById("hub-offroad-fields").style.display = checked ? "block" : "none";
+    }
 
-      document.getElementById("hub-profile-name").textContent = `MANAGE: ${prof.name.toUpperCase()}`;
-      
+    function refreshProfileHub(updateInputs) {
+      const prof = getProfileById(targetProfileId);
+      if (!prof) return;
+      const layoutInfo = (latestConfig.layouts && latestConfig.layouts[prof.layout]) || {};
+
+      document.getElementById("hub-profile-name").textContent = "MANAGE: " + prof.name.toUpperCase();
+
       const actBtn = document.getElementById("hub-btn-activate");
-      if (prof.id === activeData.active_profile) {
+      if (prof.id === latestConfig.active_profile) {
         actBtn.textContent = "CURRENTLY ACTIVE";
         actBtn.style.background = "var(--offroad)";
         actBtn.disabled = true;
+        actBtn.onclick = null;
       } else {
         actBtn.textContent = "ACTIVATE THIS PROFILE";
         actBtn.style.background = "var(--ok)";
         actBtn.disabled = false;
         actBtn.onclick = () => {
-          sendCmd(`PROFILE:SELECT:${prof.id}`);
+          sendCmd("PROFILE:SELECT:" + prof.id);
           closeModals();
         };
       }
 
       const sList = document.getElementById("hub-sensor-list");
-      sList.innerHTML = "";
+      sList.replaceChildren();
       const revSensors = {};
       for (const [sId, wPos] of Object.entries(prof.sensors || {})) {
         revSensors[wPos] = sId;
       }
-
-      (prof.wheels || []).forEach(w => {
+      for (const w of prof.wheels || []) {
         const item = document.createElement("div");
         item.className = "sensor-item";
-        item.innerHTML = `<strong>${w}</strong><span style="font-family:monospace; color:${revSensors[w] ? 'var(--ok)' : 'var(--alert)'}">${revSensors[w] || 'UNPAIRED'}</span>`;
+        const strong = document.createElement("strong");
+        strong.textContent = w;
+        const span = document.createElement("span");
+        span.style.fontFamily = "monospace";
+        span.style.color = revSensors[w] ? "var(--ok)" : "var(--alert)";
+        span.textContent = revSensors[w] || "UNPAIRED";
+        item.appendChild(strong);
+        item.appendChild(span);
         sList.appendChild(item);
-      });
-
-      if (updateInputs) {
-        document.getElementById("hub-th-target").value = prof.thresholds.target_psi ?? 35;
-        document.getElementById("hub-th-low").value = prof.thresholds.highway_low_psi ?? 28;
-        document.getElementById("hub-th-offroad").value = prof.thresholds.offroad_target_psi ?? 18;
-        document.getElementById("hub-th-floor").value = prof.thresholds.trail_min_safe_psi ?? 12;
       }
+
+      const offroadCapable = Boolean(layoutInfo.offroad_capable);
+      document.getElementById("hub-offroad-toggle-row").style.display = offroadCapable ? "flex" : "none";
+
+      if (updateInputs || hubLoadedProfileId !== prof.id) {
+        hubLoadedProfileId = prof.id;
+        const th = prof.thresholds || {};
+        document.getElementById("hub-th-target").value = th.target_psi ?? 35;
+        document.getElementById("hub-th-check").value = th.highway_check_psi ?? 31;
+        document.getElementById("hub-th-low").value = th.highway_low_psi ?? 28;
+        document.getElementById("hub-th-temp").value = th.temp_warn_c ?? 75;
+        document.getElementById("hub-th-offroad-enabled").checked = offroadCapable && Boolean(th.offroad_enabled);
+        document.getElementById("hub-th-offroad").value = th.offroad_target_psi ?? 18;
+        document.getElementById("hub-th-floor").value = th.trail_min_safe_psi ?? 12;
+        document.getElementById("hub-th-enter").value = th.offroad_enter_psi ?? 24;
+        document.getElementById("hub-th-exit").value = th.offroad_exit_psi ?? 29;
+        document.getElementById("hub-th-delta").value = th.trail_max_delta ?? 5;
+        document.getElementById("hub-th-error").textContent = "";
+        updateOffroadFieldsVisibility();
+      }
+
+      const rotations = layoutInfo.rotations || {};
+      const rotKeys = Object.keys(rotations);
+      const rotBtn = document.getElementById("hub-btn-rotate");
+      rotBtn.disabled = rotKeys.length === 0;
 
       document.getElementById("hub-btn-wizard").onclick = () => {
         closeModals();
-        sendCmd(`PROFILE:WIZARD:START:${prof.id}`);
+        sendCmd("PROFILE:WIZARD:START:" + prof.id);
       };
 
-      document.getElementById("hub-btn-rotate").onclick = () => {
+      rotBtn.onclick = () => {
         closeModals();
-        document.getElementById("rot-profile-title").textContent = `ROTATE: ${prof.name.toUpperCase()}`;
+        document.getElementById("rot-profile-title").textContent = "ROTATE: " + prof.name.toUpperCase();
+        const container = document.getElementById("rot-buttons");
+        container.replaceChildren();
+        for (const pattern of rotKeys) {
+          const btn = document.createElement("button");
+          btn.style.padding = "12px";
+          btn.textContent = pattern.replace(/_/g, " ");
+          btn.onclick = () => {
+            sendCmd("PROFILE:TIRES:ROTATE:" + JSON.stringify({ id: prof.id, pattern: pattern }));
+            openProfileHub(prof.id);
+          };
+          container.appendChild(btn);
+        }
         document.getElementById("modal-rotation").classList.add("active");
       };
 
       document.getElementById("hub-btn-manual-bind").onclick = () => {
         closeModals();
         const sel = document.getElementById("bind-wheel-select");
-        sel.innerHTML = "";
-        (prof.wheels || []).forEach(w => {
+        sel.replaceChildren();
+        for (const w of prof.wheels || []) {
           const opt = document.createElement("option");
-          opt.value = w; opt.textContent = w;
+          opt.value = w;
+          opt.textContent = w;
           sel.appendChild(opt);
-        });
+        }
+        document.getElementById("bind-error").textContent = "";
         document.getElementById("modal-manual-bind").classList.add("active");
       };
 
       document.getElementById("hub-btn-delete-prof").onclick = () => {
-        if (confirm(`Delete profile '${prof.name}'?`)) {
-          sendCmd(`PROFILE:DELETE:${prof.id}`);
+        if (confirm("Delete profile '" + prof.name + "'?")) {
+          sendCmd("PROFILE:DELETE:" + prof.id);
           closeModals();
         }
       };
     }
 
-    document.getElementById("btn-rot-front-back").onclick = () => {
-      sendCmd(`PROFILE:TIRES:ROTATE:${JSON.stringify({id: targetProfileId, swap_map: {"FL":"RL","RL":"FL","FR":"RR","RR":"FR"}})}`);
-      openProfileHub(targetProfileId);
+    function closeModals() {
+      document.querySelectorAll(".modal").forEach((m) => m.classList.remove("active"));
+    }
+
+    document.getElementById("hub-th-offroad-enabled").onchange = updateOffroadFieldsVisibility;
+
+    document.getElementById("hub-btn-save-thresholds").onclick = () => {
+      const prof = getProfileById(targetProfileId);
+      if (!prof) return;
+      const layoutInfo = (latestConfig.layouts && latestConfig.layouts[prof.layout]) || {};
+      const offroadEnabled = Boolean(layoutInfo.offroad_capable) && document.getElementById("hub-th-offroad-enabled").checked;
+
+      const thresholds = {
+        target_psi: parseFloat(document.getElementById("hub-th-target").value),
+        highway_check_psi: parseFloat(document.getElementById("hub-th-check").value),
+        highway_low_psi: parseFloat(document.getElementById("hub-th-low").value),
+        temp_warn_c: parseFloat(document.getElementById("hub-th-temp").value),
+        offroad_enabled: offroadEnabled,
+        offroad_target_psi: offroadEnabled ? parseFloat(document.getElementById("hub-th-offroad").value) : 0,
+        trail_min_safe_psi: offroadEnabled ? parseFloat(document.getElementById("hub-th-floor").value) : 0,
+        offroad_enter_psi: offroadEnabled ? parseFloat(document.getElementById("hub-th-enter").value) : 0,
+        offroad_exit_psi: offroadEnabled ? parseFloat(document.getElementById("hub-th-exit").value) : 0,
+        trail_max_delta: offroadEnabled ? parseFloat(document.getElementById("hub-th-delta").value) : 0
+      };
+      sendCmd("PROFILE:THRESHOLDS:" + JSON.stringify({ id: targetProfileId, thresholds: thresholds }));
     };
-    document.getElementById("btn-rot-x-cross").onclick = () => {
-      sendCmd(`PROFILE:TIRES:ROTATE:${JSON.stringify({id: targetProfileId, swap_map: {"FL":"RR","RR":"FL","FR":"RL","RL":"FR"}})}`);
-      openProfileHub(targetProfileId);
-    };
-    document.getElementById("btn-rot-spare").onclick = () => {
-      sendCmd(`PROFILE:TIRES:ROTATE:${JSON.stringify({id: targetProfileId, swap_map: {"SP":"FR","FR":"RR","RR":"RL","RL":"FL","FL":"SP"}})}`);
-      openProfileHub(targetProfileId);
-    };
-    document.getElementById("btn-close-rot").onclick = () => openProfileHub(targetProfileId);
 
     document.getElementById("btn-save-manual-bind").onclick = () => {
       const wheel = document.getElementById("bind-wheel-select").value;
-      const hex = document.getElementById("bind-sensor-hex").value.trim();
-      if (!hex) return;
-      sendCmd(`PROFILE:SENSOR:MANUAL_BIND:${JSON.stringify({id: targetProfileId, wheel: wheel, sensor_id: hex})}`);
-      document.getElementById("bind-sensor-hex").value = "";
-      openProfileHub(targetProfileId);
-    };
-    document.getElementById("btn-close-manual-bind").onclick = () => openProfileHub(targetProfileId);
-
-    document.getElementById("hub-btn-save-thresholds").onclick = () => {
-      const target = parseFloat(document.getElementById("hub-th-target").value);
-      const low = parseFloat(document.getElementById("hub-th-low").value);
-      const offroad = parseFloat(document.getElementById("hub-th-offroad").value);
-      const floor = parseFloat(document.getElementById("hub-th-floor").value);
-
-      if (isNaN(target) || isNaN(low) || isNaN(offroad) || isNaN(floor)) {
-        alert("Please enter valid numbers for all threshold fields.");
+      const hex = document.getElementById("bind-sensor-hex").value.trim().toUpperCase().replace(/^0X/, "");
+      if (!/^[0-9A-F]{6,8}$/.test(hex)) {
+        document.getElementById("bind-error").textContent = "Enter 6 to 8 hex characters (0-9, A-F).";
         return;
       }
-
-      const payload = {
-        id: targetProfileId,
-        thresholds: {
-          target_psi: target,
-          highway_check_psi: Number((target * 0.9).toFixed(1)),
-          highway_low_psi: low,
-          offroad_target_psi: offroad,
-          trail_min_safe_psi: floor
-        }
-      };
-
-      if (activeData && activeData.profiles) {
-        const p = activeData.profiles.find(x => x.id === targetProfileId);
-        if (p && p.thresholds) {
-          Object.assign(p.thresholds, payload.thresholds);
-        }
-      }
-
-      sendCmd(`PROFILE:THRESHOLDS:${JSON.stringify(payload)}`);
-      
-      const btn = document.getElementById("hub-btn-save-thresholds");
-      const origText = btn.textContent;
-      btn.textContent = "SAVED";
-      btn.style.background = "var(--ok)";
-      btn.style.color = "#000";
-      setTimeout(() => {
-        btn.textContent = origText;
-        btn.style.background = "";
-        btn.style.color = "";
-      }, 1500);
+      document.getElementById("bind-error").textContent = "";
+      sendCmd("PROFILE:SENSOR:MANUAL_BIND:" + JSON.stringify({ id: targetProfileId, wheel: wheel, sensor_id: hex }));
     };
 
-    document.getElementById("btn-sim-step").onclick = () => sendCmd("SIM:DEFLATE_STEP");
+    document.getElementById("btn-close-manual-bind").onclick = () => openProfileHub(targetProfileId);
+    document.getElementById("btn-close-rot").onclick = () => openProfileHub(targetProfileId);
+    document.getElementById("btn-close-sensor-info").onclick = closeModals;
+
+    document.getElementById("btn-wiz-skip").onclick = () => sendCmd("WIZARD:SKIP");
     document.getElementById("btn-wiz-cancel").onclick = () => sendCmd("WIZARD:CANCEL");
 
-    function closeModals() {
-      document.querySelectorAll(".modal").forEach(m => m.classList.remove("active"));
-    }
-
     document.getElementById("btn-ble").onclick = toggleConnect;
-    document.getElementById("btn-mode-toggle").onclick = () => sendCmd("SIM:TOGGLE_MODE");
-    document.getElementById("pill-mode").onclick = () => sendCmd("SIM:TOGGLE_MODE");
+    document.getElementById("btn-mode-toggle").onclick = openModeSheet;
+    document.getElementById("pill-mode").onclick = openModeSheet;
+    document.getElementById("mode-btn-auto").onclick = () => { sendCmd("MODE:AUTO"); closeModals(); };
+    document.getElementById("mode-btn-highway").onclick = () => { sendCmd("MODE:SET:HIGHWAY"); closeModals(); };
+    document.getElementById("mode-btn-offroad").onclick = () => { sendCmd("MODE:SET:OFFROAD"); closeModals(); };
+    document.getElementById("mode-btn-close").onclick = closeModals;
 
     document.getElementById("btn-menu-open").onclick = () => document.getElementById("modal-menu").classList.add("active");
     document.getElementById("menu-btn-close").onclick = closeModals;
@@ -840,21 +1033,30 @@
     document.getElementById("menu-btn-profiles").onclick = () => {
       closeModals();
       const list = document.getElementById("profile-list");
-      list.innerHTML = "";
-      if (activeData && activeData.profiles) {
-        activeData.profiles.forEach(p => {
+      list.replaceChildren();
+      if (latestConfig && latestConfig.profiles) {
+        for (const p of latestConfig.profiles) {
           const btn = document.createElement("button");
-          const isActive = (p.id === activeData.active_profile);
+          const isActive = p.id === latestConfig.active_profile;
           btn.style.display = "flex";
           btn.style.justifyContent = "space-between";
           btn.style.alignItems = "center";
           btn.style.padding = "14px";
           btn.style.background = isActive ? "rgba(0, 180, 255, 0.2)" : "#1e293b";
           btn.style.border = isActive ? "1px solid var(--offroad)" : "1px solid var(--card-border)";
-          btn.innerHTML = `<span>${p.name} ${isActive ? '<strong style="color:var(--offroad)">(ACTIVE)</strong>' : ''}</span><span style="font-size:11px; color:var(--text-muted);">MANAGE</span>`;
+
+          const left = document.createElement("span");
+          left.textContent = p.name + (isActive ? " (ACTIVE)" : "");
+          const right = document.createElement("span");
+          right.style.fontSize = "11px";
+          right.style.color = "var(--text-muted)";
+          right.textContent = "MANAGE";
+
+          btn.appendChild(left);
+          btn.appendChild(right);
           btn.onclick = () => openProfileHub(p.id);
           list.appendChild(btn);
-        });
+        }
       }
       document.getElementById("modal-profiles").classList.add("active");
     };
@@ -871,49 +1073,31 @@
 
     document.getElementById("btn-create-prof-open").onclick = () => {
       closeModals();
+      const sel = document.getElementById("new-prof-layout");
+      sel.replaceChildren();
+      const layouts = (latestConfig && latestConfig.layouts) || {};
+      for (const [k, info] of Object.entries(layouts)) {
+        const opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = info.label || k;
+        sel.appendChild(opt);
+      }
       document.getElementById("modal-create-prof").classList.add("active");
     };
+
     document.getElementById("btn-create-prof-cancel").onclick = () => {
       closeModals();
       document.getElementById("modal-profiles").classList.add("active");
     };
+
     document.getElementById("btn-create-prof-save").onclick = () => {
       const name = document.getElementById("new-prof-name").value.trim();
       const layout = document.getElementById("new-prof-layout").value;
       const target = parseFloat(document.getElementById("new-prof-target").value) || 35.0;
-      if (!name) return;
-
-      const id = name.toLowerCase().replace(/[^a-z0-9]/g, "_");
-      let asset = "lc150_2015";
-      let wheels = ["FL", "FR", "RR", "RL", "SP"];
-
-      if (layout === "4W") { asset = "sedan"; wheels = ["FL", "FR", "RR", "RL"]; }
-      else if (layout === "2W_MOTO") { asset = "motocross"; wheels = ["FRONT", "REAR"]; }
-      else if (layout === "2W_TRAILER") { asset = "trailer"; wheels = ["LEFT", "RIGHT"]; }
-
-      const payload = {
-        id: id,
-        name: name,
-        layout: layout,
-        asset: asset,
-        wheels: wheels,
-        sensors: {},
-        thresholds: {
-          target_psi: target,
-          highway_check_psi: target * 0.9,
-          highway_low_psi: target * 0.8,
-          offroad_enabled: layout === "5W",
-          offroad_target_psi: 18.0,
-          offroad_enter_psi: 24.0,
-          offroad_exit_psi: 29.0,
-          trail_min_safe_psi: 12.0,
-          trail_max_delta: 5.0,
-          temp_warn_c: 75.0
-        }
-      };
-
-      sendCmd(`PROFILE:CREATE:${JSON.stringify(payload)}`);
-      openProfileHub(id);
+      if (!name || !layout) return;
+      sendCmd("PROFILE:CREATE:" + JSON.stringify({ name: name, layout: layout, target_psi: target }));
+      document.getElementById("new-prof-name").value = "";
+      closeModals();
     };
 
     document.getElementById("menu-btn-units").onclick = () => {
@@ -922,21 +1106,25 @@
     };
     document.getElementById("btn-close-units").onclick = () => {
       closeModals();
-      if (activeData) render(activeData);
+      renderState();
     };
 
-    document.querySelectorAll("#unit-pills-p .pill-opt").forEach(el => {
+    document.querySelectorAll("#unit-pills-p .pill-opt").forEach((el) => {
+      if (el.getAttribute("data-unit") === pressureUnit) el.classList.add("selected");
+      else el.classList.remove("selected");
       el.onclick = () => {
-        document.querySelectorAll("#unit-pills-p .pill-opt").forEach(p => p.classList.remove("selected"));
+        document.querySelectorAll("#unit-pills-p .pill-opt").forEach((p) => p.classList.remove("selected"));
         el.classList.add("selected");
         pressureUnit = el.getAttribute("data-unit");
         localStorage.setItem("tpms_unit_p", pressureUnit);
       };
     });
 
-    document.querySelectorAll("#unit-pills-t .pill-opt").forEach(el => {
+    document.querySelectorAll("#unit-pills-t .pill-opt").forEach((el) => {
+      if (el.getAttribute("data-unit") === tempUnit) el.classList.add("selected");
+      else el.classList.remove("selected");
       el.onclick = () => {
-        document.querySelectorAll("#unit-pills-t .pill-opt").forEach(p => p.classList.remove("selected"));
+        document.querySelectorAll("#unit-pills-t .pill-opt").forEach((p) => p.classList.remove("selected"));
         el.classList.add("selected");
         tempUnit = el.getAttribute("data-unit");
         localStorage.setItem("tpms_unit_t", tempUnit);
