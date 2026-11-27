@@ -447,6 +447,7 @@
       return bits;
     }
 
+    let lastStreamFingerprint = "";
     function recordSdrStreamFromPayload(data) {
       if (!data || typeof data !== "object") return;
       const candidate = data.sdr_stream || data.bitstream || data.bits || data.raw_bits || data.raw_frame || data.raw_hex || data.last_rx;
@@ -472,7 +473,23 @@
           p.psi !== undefined && p.psi !== null ? `${p.psi}PSI` : "",
           bits ? `BITS:${bits}` : (p.raw_hex || p.hex || "")
         ].filter(Boolean).join(" | ");
-        if (summary) appendSdrStreamLine(summary);
+        if (summary) {
+          appendSdrStreamLine(summary);
+          return;
+        }
+      }
+      if (data.tires && typeof data.tires === "object") {
+        const parts = [];
+        for (const [w, t] of Object.entries(data.tires)) {
+          if (t && (t.psi !== null && t.psi !== undefined || t.last_seen_sec !== null && t.last_seen_sec !== undefined)) {
+            parts.push(`${w}:${t.psi ?? "--"}psi(${t.sensor_id || "?"})`);
+          }
+        }
+        const fp = parts.join(",");
+        if (fp && fp !== lastStreamFingerprint) {
+          lastStreamFingerprint = fp;
+          appendSdrStreamLine(`RF/PKT: ${parts.join(" | ")}`);
+        }
       }
     }
 
