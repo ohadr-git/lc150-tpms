@@ -467,6 +467,76 @@
     let hubLoadedProfileId = null;
     let pendingCreatedProfileId = null;
 
+    const FALLBACK_LAYOUTS = {
+      "5W": {
+        label: "5-Wheel (4 + Spare)",
+        asset: "lc150_2015",
+        wheels: ["FL", "FR", "RR", "RL", "SP"],
+        non_rotating: ["SP"],
+        offroad_capable: true,
+        rotations: {
+          FRONT_REAR: { FL: "RL", RL: "FL", FR: "RR", RR: "FR" },
+          X_CROSS: { FL: "RR", RR: "FL", FR: "RL", RL: "FR" },
+          FIVE_WHEEL: { SP: "FR", FR: "RR", RR: "RL", RL: "FL", FL: "SP" }
+        }
+      },
+      "4W": {
+        label: "4-Wheel (Standard Passenger)",
+        asset: "sedan",
+        wheels: ["FL", "FR", "RR", "RL"],
+        non_rotating: [],
+        offroad_capable: false,
+        rotations: {
+          FRONT_REAR: { FL: "RL", RL: "FL", FR: "RR", RR: "FR" },
+          X_CROSS: { FL: "RR", RR: "FL", FR: "RL", RL: "FR" }
+        }
+      },
+      "2W_MOTO": {
+        label: "2-Wheel (Motorcycle / Dirt Bike)",
+        asset: "motocross",
+        wheels: ["FRONT", "REAR"],
+        non_rotating: [],
+        offroad_capable: false,
+        rotations: {}
+      },
+      "2W_TRAILER": {
+        label: "2-Wheel (Axle Trailer)",
+        asset: "trailer",
+        wheels: ["LEFT", "RIGHT"],
+        non_rotating: [],
+        offroad_capable: false,
+        rotations: {}
+      }
+    };
+
+    const FALLBACK_CONFIG = {
+      schema_version: 2,
+      active_profile: "default_vehicle",
+      layouts: FALLBACK_LAYOUTS,
+      profiles: [
+        {
+          id: "default_vehicle",
+          name: "New Vehicle",
+          layout: "5W",
+          asset: "lc150_2015",
+          wheels: ["FL", "FR", "RR", "RL", "SP"],
+          sensors: {},
+          thresholds: {
+            target_psi: 35.0,
+            highway_check_psi: 31.0,
+            highway_low_psi: 28.0,
+            temp_warn_c: 75.0,
+            offroad_enabled: true,
+            offroad_target_psi: 18.0,
+            offroad_enter_psi: 24.0,
+            offroad_exit_psi: 29.0,
+            trail_min_safe_psi: 12.0,
+            trail_max_delta: 5.0
+          }
+        }
+      ]
+    };
+
     let pressureUnit = localStorage.getItem("tpms_unit_p") || "PSI";
     let tempUnit = localStorage.getItem("tpms_unit_t") || "C";
 
@@ -669,13 +739,29 @@
       }
     }
 
+    function getEffectiveConfig() {
+      if (latestConfig && Array.isArray(latestConfig.profiles) && latestConfig.profiles.length > 0) {
+        return latestConfig;
+      }
+      return FALLBACK_CONFIG;
+    }
+
+    function getEffectiveLayouts() {
+      const cfg = latestConfig;
+      if (cfg && cfg.layouts && Object.keys(cfg.layouts).length > 0) {
+        return cfg.layouts;
+      }
+      return FALLBACK_LAYOUTS;
+    }
+
     function getProfileById(pid) {
-      if (!latestConfig || !latestConfig.profiles) return null;
-      return latestConfig.profiles.find((p) => p.id === pid) || null;
+      const cfg = getEffectiveConfig();
+      if (!pid) return cfg.profiles[0] || null;
+      return cfg.profiles.find((p) => p.id === pid) || cfg.profiles[0] || null;
     }
 
     function renderState() {
-      if (!latestState || !latestConfig) return;
+      if (!latestState) return;
       const prof = getProfileById(latestState.active_profile);
       if (!prof) return;
 
@@ -868,12 +954,12 @@
     function refreshProfileHub(updateInputs) {
       const prof = getProfileById(targetProfileId);
       if (!prof) return;
-      const layoutInfo = (latestConfig.layouts && latestConfig.layouts[prof.layout]) || {};
+      const layoutInfo = getEffectiveLayouts()[prof.layout] || FALLBACK_LAYOUTS[prof.layout] || {};
 
       document.getElementById("hub-profile-name").textContent = "MANAGE: " + prof.name.toUpperCase();
 
       const actBtn = document.getElementById("hub-btn-activate");
-      if (prof.id === latestConfig.active_profile) {
+      if (prof.id === getEffectiveConfig().active_profile) {
         actBtn.textContent = "CURRENTLY ACTIVE";
         actBtn.style.background = "var(--offroad)";
         actBtn.disabled = true;
@@ -987,7 +1073,7 @@
     document.getElementById("hub-btn-save-thresholds").onclick = () => {
       const prof = getProfileById(targetProfileId);
       if (!prof) return;
-      const layoutInfo = (latestConfig.layouts && latestConfig.layouts[prof.layout]) || {};
+      const layoutInfo = getEffectiveLayouts()[prof.layout] || FALLBACK_LAYOUTS[prof.layout] || {};
       const offroadEnabled = Boolean(layoutInfo.offroad_capable) && document.getElementById("hub-th-offroad-enabled").checked;
 
       const thresholds = {
@@ -1038,10 +1124,11 @@
       closeModals();
       const list = document.getElementById("profile-list");
       list.replaceChildren();
-      if (latestConfig && latestConfig.profiles) {
-        for (const p of latestConfig.profiles) {
+      const effCfg = getEffectiveConfig();
+      if (effCfg && effCfg.profiles) {
+        for (const p of effCfg.profiles) {
           const btn = document.createElement("button");
-          const isActive = p.id === latestConfig.active_profile;
+          const isActive = p.id === effCfg.active_profile;
           btn.style.display = "flex";
           btn.style.justifyContent = "space-between";
           btn.style.alignItems = "center";
@@ -1079,12 +1166,15 @@
       closeModals();
       const sel = document.getElementById("new-prof-layout");
       sel.replaceChildren();
-      const layouts = (latestConfig && latestConfig.layouts) || {};
+      const layouts = getEffectiveLayouts();
       for (const [k, info] of Object.entries(layouts)) {
         const opt = document.createElement("option");
         opt.value = k;
         opt.textContent = info.label || k;
         sel.appendChild(opt);
+      }
+      if (sel.options.length > 0 && !sel.value) {
+        sel.selectedIndex = 0;
       }
       document.getElementById("modal-create-prof").classList.add("active");
     };

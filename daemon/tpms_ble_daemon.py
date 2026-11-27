@@ -215,6 +215,7 @@ class Characteristic(dbus.service.Object):
     @dbus.service.method(GATT_CHRC_IFACE)
     def StopNotify(self):
         self.notifying = False
+        logging.info("BLE client unsubscribed")
 
 
 class UartTxCharacteristic(Characteristic):
@@ -508,6 +509,30 @@ def main():
         {},
         reply_handler=lambda: logging.info("BLE Advertising Active"),
         error_handler=lambda e: _quit_with_error(f"Advertisement registration error: {e}"),
+    )
+
+    def _on_device_props_changed(iface, changed, invalidated, path=None):
+        if iface == "org.bluez.Device1" and "Connected" in changed:
+            connected = bool(changed["Connected"])
+            logging.info("BLE device connected=%s (%s)", connected, path)
+            if not connected:
+                if tx_characteristic:
+                    tx_characteristic.notifying = False
+                try:
+                    ad_manager.RegisterAdvertisement(
+                        ad.get_path(),
+                        {},
+                        reply_handler=lambda: logging.info("BLE Advertising Re-activated"),
+                        error_handler=lambda e: logging.warning("Re-advertise notice: %s", e),
+                    )
+                except Exception as exc:
+                    logging.warning("Re-advertise exception: %s", exc)
+
+    bus.add_signal_receiver(
+        _on_device_props_changed,
+        dbus_interface=DBUS_PROP_IFACE,
+        signal_name="PropertiesChanged",
+        path_keyword="path",
     )
 
     threading.Thread(target=rtl_433_worker, daemon=True).start()

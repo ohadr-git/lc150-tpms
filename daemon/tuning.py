@@ -10,7 +10,7 @@ CHUNK_BYTES_DEFAULT = 20
 CHUNK_BYTES_MAX = 20
 
 # Read by tpms_ble_daemon.py Outbox. Increase if BlueZ drops notification chunks; decrease to speed up message delivery.
-CHUNK_INTERVAL_MS = 12
+CHUNK_INTERVAL_MS = 20
 
 # Read by tpms_ble_daemon.py rtl_433_worker. Increase to avoid tight restart loops on hardware failure; decrease for faster recovery.
 RTL_RESTART_DELAY_S = 3.0

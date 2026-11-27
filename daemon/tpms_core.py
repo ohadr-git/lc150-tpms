@@ -719,7 +719,7 @@ class Outbox:
         self._mtu_logged = False
 
     def update_mtu(self, mtu):
-        new_chunk = max(tuning.CHUNK_BYTES_DEFAULT, int(mtu) - 3)
+        new_chunk = max(tuning.CHUNK_BYTES_DEFAULT, min(tuning.CHUNK_BYTES_MAX, int(mtu) - 3))
         if not self._mtu_logged or new_chunk != self.chunk_bytes:
             self.chunk_bytes = new_chunk
             self._mtu_logged = True

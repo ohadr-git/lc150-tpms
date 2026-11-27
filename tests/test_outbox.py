@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "daemon"))
 import tpms_core
+import tuning
 
 
 class TestOutbox(unittest.TestCase):
@@ -46,6 +47,17 @@ class TestOutbox(unittest.TestCase):
         msgs = [json.loads(line) for line in raw.strip().split("\n")]
         self.assertEqual([m["t"] for m in msgs], ["ack", "config", "wizard", "state", "heard"])
         self.assertEqual(msgs[3]["n"], 42)
+
+
+    def test_update_mtu_caps_at_max(self):
+        ob = tpms_core.Outbox(
+            send_chunk_fn=lambda c: True,
+            schedule_idle_fn=lambda fn: None,
+            schedule_timeout_fn=lambda ms, fn: None,
+            builders={},
+        )
+        ob.update_mtu(517)
+        self.assertEqual(ob.chunk_bytes, tuning.CHUNK_BYTES_MAX)
 
 
 if __name__ == "__main__":
