@@ -37,6 +37,7 @@ LE_ADVERTISING_MANAGER_IFACE = "org.bluez.LEAdvertisingManager1"
 LE_ADVERTISEMENT_IFACE       = "org.bluez.LEAdvertisement1"
 
 state_lock = threading.Lock()
+tx_lock = threading.Lock()
 APP_STATE = "MONITOR"
 SYSTEM_MODE = "HIGHWAY"
 sdr_healthy = True if MOCK_MODE else False
@@ -114,9 +115,22 @@ def load_config():
     reset_tire_data()
     return True
 
-def persist_config():
+def is_mount_readonly(path):
     try:
-        subprocess.run(["sudo", "mount", "-o", "remount,rw", BOOT_DIR], check=False)
+        with open("/proc/mounts", "r") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 4 and parts[1] == path:
+                    return "ro" in parts[3].split(",")
+    except Exception:
+        pass
+    return False
+
+def persist_config():
+    was_ro = is_mount_readonly(BOOT_DIR)
+    try:
+        if was_ro:
+            subprocess.run(["sudo", "mount", "-o", "remount,rw", BOOT_DIR], check=False)
         tmp = CONFIG_FILE + ".tmp"
         with open(tmp, "w") as f:
             json.dump(config_data, f, indent=2)
@@ -126,7 +140,8 @@ def persist_config():
     except Exception as e:
         logging.error(f"Persist error: {e}")
     finally:
-        subprocess.run(["sudo", "mount", "-o", "remount,ro", BOOT_DIR], check=False)
+        if was_ro:
+            subprocess.run(["sudo", "mount", "-o", "remount,ro", BOOT_DIR], check=False)
 
 def get_active_profile():
     return config_data.get("profiles", {}).get(config_data.get("active_profile", ""), {})
@@ -187,27 +202,36 @@ class UartTxCharacteristic(Characteristic):
     def send_notification(self, text):
         if not self.notifying: return
         data = (text if text.endswith('\n') else text + '\n').encode('utf-8')
-        for i in range(0, len(data), 20):
-            chunk = data[i:i + 20]
-            try:
-                self.PropertiesChanged(GATT_CHRC_IFACE, {'Value': dbus.ByteArray(chunk)}, [])
-            except Exception as e:
-                logging.error(f"BLE send err: {e}")
-                break
-            time.sleep(0.012)
+        with tx_lock:
+            for i in range(0, len(data), 20):
+                if not self.notifying:
+                    break
+                chunk = data[i:i + 20]
+                try:
+                    self.PropertiesChanged(GATT_CHRC_IFACE, {'Value': dbus.ByteArray(chunk)}, [])
+                except Exception as e:
+                    logging.error(f"BLE send err: {e}")
+                    break
+                time.sleep(0.012)
     @dbus.service.signal(DBUS_PROP_IFACE, signature='sa{sv}as')
     def PropertiesChanged(self, interface, changed, invalidated): pass
 
 class UartRxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
         super().__init__(bus, index, UART_RX_UUID, ['write', 'write-without-response'], service)
+        self.rx_buffer = ""
     @dbus.service.method(GATT_CHRC_IFACE, in_signature='aya{sv}')
     def WriteValue(self, value, options):
         try:
-            cmd = bytes(value).decode('utf-8').strip()
-            handle_incoming_command(cmd)
+            self.rx_buffer += bytes(value).decode('utf-8', errors='ignore')
+            while '\n' in self.rx_buffer:
+                line, self.rx_buffer = self.rx_buffer.split('\n', 1)
+                cmd = line.strip()
+                if cmd:
+                    handle_incoming_command(cmd)
         except Exception as e:
             logging.error(f"BLE cmd execution err: {e}")
+            self.rx_buffer = ""
 
 class UartService(dbus.service.Object):
     def __init__(self, bus, index):
@@ -371,7 +395,7 @@ def handle_incoming_command(cmd):
                     if w != "SP":
                         tires[w]["psi"] = tgt + round(random.uniform(-0.3, 0.3), 1)
 
-    broadcast_telemetry()
+    threading.Thread(target=broadcast_telemetry, daemon=True).start()
 
 def normalize_tpms_frame(raw):
     if raw.get("type") != "TPMS":

@@ -6,8 +6,16 @@
 - CLI `--mock` flag and `TPMS_MOCK=1` environment variable to keep simulation mode available for bench testing.
 - Live deflation pairing wizard (`>= 1.5 PSI` drop detection) to automatically bond real sensor hex IDs.
 - Automatic Highway / Off-Road mode hysteresis based on live road-tire average pressure.
-- Automatic `rtl-433` package check and DVB-T kernel driver blacklist in `scripts/deploy.sh`.
+- Automatic `rtl-433` package check, DVB-T kernel driver blacklist, and executable permission enforcement (`chmod +x`) in `scripts/deploy.sh`.
 - Project documentation (`README.md` and `CHANGELOG.md`).
+
+### Fixed
+- BLE RX command chunking (20-byte MTU packets) in `web/index.html` and newline-buffered reassembly in `daemon/tpms_ble_daemon.py` so long commands like `PROFILE:WIZARD:START:<id>` are never truncated.
+- Added `tx_lock` around BLE GATT notifications in `daemon/tpms_ble_daemon.py` to prevent concurrent JSON chunk interleaving/corruption.
+- Moved command-triggered `broadcast_telemetry()` onto a background thread so BlueZ `WriteValue` callbacks never block.
+- Updated `persist_config()` to only remount `/boot/firmware` read-only if it was originally mounted read-only.
+- Fixed the `DISCONNECT` button and added a `gattserverdisconnected` handler in `web/index.html` so the UI cleanly resets to `OFFLINE`.
+- Added live low-pressure (`warn` / `alert`) and high-temperature (`alert`) visual border highlighting on tire cards based on active profile thresholds.
 
 ### Changed
 - Default daemon execution switched from mock simulation to live RTL-SDR reception.

@@ -30,6 +30,8 @@ if [ ! -f "$REPO_DIR/web/cert.pem" ]; then
         -out "$REPO_DIR/web/cert.pem" -days 365 -nodes -subj "/CN=lc150-tpms.local" 2>/dev/null
 fi
 
+chmod +x "$REPO_DIR/daemon/tpms_ble_daemon.py" "$REPO_DIR/scripts/deploy.sh"
+
 sudo ln -sf "$REPO_DIR/systemd/lc150-tpms.service" /etc/systemd/system/lc150-tpms.service
 sudo ln -sf "$REPO_DIR/systemd/lc150-web.service" /etc/systemd/system/lc150-web.service
 

@@ -96,6 +96,8 @@
     .tire-card.ok { border-color: var(--ok); }
     .tire-card.waiting { border-color: var(--card-border); opacity: 0.78; }
     .tire-card.offroad { border-color: var(--offroad); box-shadow: 0 0 12px rgba(0, 180, 255, 0.4); }
+    .tire-card.warn { border-color: var(--warn); box-shadow: 0 0 12px rgba(234, 179, 8, 0.35); }
+    .tire-card.alert { border-color: var(--alert); box-shadow: 0 0 14px rgba(239, 68, 68, 0.5); }
 
     .card-hdr { font-size: 10px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; }
     .card-val { font-size: 28px; font-weight: 900; line-height: 1.05; margin: 3px 0; }
@@ -362,6 +364,7 @@
     const UART_RX  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_TX  = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
+    let bleDevice = null;
     let rxChar = null;
     let streamBuffer = "";
     let activeData = null;
@@ -381,7 +384,20 @@
       return Math.round(c);
     }
 
+    function onBleDisconnected() {
+      rxChar = null;
+      streamBuffer = "";
+      document.getElementById("ble-badge").className = "status-badge status-disconnected";
+      document.getElementById("ble-badge").textContent = "OFFLINE";
+      document.getElementById("btn-ble").textContent = "CONNECT";
+    }
+
     async function toggleConnect() {
+      if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+        onBleDisconnected();
+        return;
+      }
       if (!navigator.bluetooth) {
         alert("Web Bluetooth not enabled.");
         return;
@@ -391,6 +407,8 @@
           filters: [{ name: "LC150-TPMS" }],
           optionalServices: [UART_SVC]
         });
+        bleDevice = device;
+        device.addEventListener("gattserverdisconnected", onBleDisconnected);
         const server = await device.gatt.connect();
         const service = await server.getPrimaryService(UART_SVC);
         rxChar = await service.getCharacteristic(UART_RX);
@@ -416,15 +434,23 @@
         sendCmd("PING");
       } catch (err) {
         console.error("BLE fail:", err);
+        onBleDisconnected();
       }
     }
 
     async function sendCmd(cmd) {
-      if (!rxChar) return;
+      if (!rxChar) {
+        alert("Not connected to LC150-TPMS over Bluetooth.");
+        return;
+      }
       const data = new TextEncoder().encode(cmd + "\n");
       try {
-        if (rxChar.writeValueWithoutResponse) await rxChar.writeValueWithoutResponse(data);
-        else await rxChar.writeValue(data);
+        for (let i = 0; i < data.length; i += 20) {
+          const chunk = data.slice(i, i + 20);
+          if (rxChar.writeValueWithoutResponse) await rxChar.writeValueWithoutResponse(chunk);
+          else await rxChar.writeValue(chunk);
+          if (i + 20 < data.length) await new Promise(r => setTimeout(r, 20));
+        }
       } catch(e) { console.error("sendCmd err:", e); }
     }
 
@@ -465,7 +491,21 @@
         const card = document.createElement("div");
         card.id = `card-${wKey}`;
         const hasSignal = tData.psi !== null && tData.psi !== undefined;
-        card.className = !hasSignal ? "tire-card waiting" : (data.mode === "OFFROAD" ? "tire-card offroad" : "tire-card ok");
+        const th = data.thresholds || {};
+        let stateClass = "waiting";
+        if (hasSignal) {
+          const highTemp = th.temp_warn_c && tData.temp !== null && tData.temp !== undefined && tData.temp >= th.temp_warn_c;
+          if (highTemp) {
+            stateClass = "alert";
+          } else if (data.mode === "OFFROAD") {
+            stateClass = (th.trail_min_safe_psi && tData.psi <= th.trail_min_safe_psi) ? "alert" : "offroad";
+          } else {
+            if (th.highway_low_psi && tData.psi <= th.highway_low_psi) stateClass = "alert";
+            else if (th.highway_check_psi && tData.psi <= th.highway_check_psi) stateClass = "warn";
+            else stateClass = "ok";
+          }
+        }
+        card.className = `tire-card ${stateClass}`;
         card.innerHTML = `
           <div class="card-hdr">${wKey.replace('_', ' ')}</div>
           <div class="card-val"><span>${formatPressure(tData.psi)}</span><span class="card-unit">${pressureUnit}</span></div>
