@@ -155,6 +155,38 @@
     }
     .pill-opt.selected { background: var(--offroad); color: #000; }
 
+    .sdr-stream-box {
+      background: #0b0e14;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin-bottom: 14px;
+      text-align: left;
+    }
+    .sdr-stream-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--offroad);
+      margin-bottom: 6px;
+      letter-spacing: 0.4px;
+    }
+    .sdr-stream-log {
+      font-family: monospace;
+      font-size: 11px;
+      line-height: 1.35;
+      color: #cbd5e1;
+      max-height: 110px;
+      overflow-y: auto;
+      word-break: break-all;
+      white-space: pre-wrap;
+    }
+    .sdr-stream-empty {
+      color: var(--text-muted);
+      font-style: italic;
+    }
     .sensor-item {
       display: flex; align-items: center; justify-content: space-between;
       background: #0b0e14; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--card-border);
@@ -273,6 +305,13 @@
   <!-- SENSOR PAIRING WIZARD -->
   <div class="modal" id="modal-wiz">
     <div class="modal-box" style="text-align:center;">
+      <div class="sdr-stream-box" id="wiz-sdr-stream-box">
+        <div class="sdr-stream-hdr">
+          <span>LIVE 433.92 MHZ SDR STREAM</span>
+          <span id="wiz-sdr-count">0 RX</span>
+        </div>
+        <div class="sdr-stream-log" id="wiz-sdr-stream-log"><span class="sdr-stream-empty">Waiting for SDR RF/bit frames...</span></div>
+      </div>
       <h4 style="color:var(--offroad); margin-bottom:6px;" id="wiz-profile-title">LAND CRUISER 150 CALIBRATION</h4>
       <h2 id="wiz-step-name" style="margin-bottom:10px;">FRONT LEFT</h2>
       <p style="font-size:12px; color:var(--text-muted); margin-bottom:18px;">
@@ -381,6 +420,73 @@
     let streamBuffer = "";
     let activeData = null;
     let targetProfileId = null;
+    const sdrStreamEntries = [];
+    let sdrRxTotal = 0;
+
+    function appendSdrStreamLine(text) {
+      if (!text) return;
+      const now = new Date();
+      const ts = now.toTimeString().split(" ")[0];
+      sdrRxTotal += 1;
+      sdrStreamEntries.unshift(`[${ts}] ${text}`);
+      if (sdrStreamEntries.length > 25) sdrStreamEntries.pop();
+      renderSdrStreamBox();
+    }
+
+    function hexToBits(hexStr) {
+      const clean = String(hexStr || "").replace(/[^0-9a-fA-F]/g, "");
+      if (!clean) return "";
+      let bits = "";
+      for (let i = 0; i < clean.length; i += 2) {
+        const byteHex = clean.slice(i, i + 2);
+        const val = parseInt(byteHex, 16);
+        if (!isNaN(val)) {
+          bits += (bits ? " " : "") + val.toString(2).padStart(8, "0");
+        }
+      }
+      return bits;
+    }
+
+    function recordSdrStreamFromPayload(data) {
+      if (!data || typeof data !== "object") return;
+      const candidate = data.sdr_stream || data.bitstream || data.bits || data.raw_bits || data.raw_frame || data.raw_hex || data.last_rx;
+      if (Array.isArray(candidate)) {
+        candidate.forEach((item) => {
+          if (typeof item === "string") appendSdrStreamLine(item);
+          else if (item && typeof item === "object") {
+            const label = item.bits || item.bitstream || item.hex || item.raw || item.id || JSON.stringify(item);
+            appendSdrStreamLine(label);
+          }
+        });
+        return;
+      }
+      if (typeof candidate === "string" && candidate.trim()) {
+        appendSdrStreamLine(candidate.trim());
+        return;
+      }
+      if (data.last_packet && typeof data.last_packet === "object") {
+        const p = data.last_packet;
+        const bits = p.bits || p.bitstream || hexToBits(p.raw_hex || p.hex || p.payload);
+        const summary = [
+          p.sensor_id ? `ID:${p.sensor_id}` : "",
+          p.psi !== undefined && p.psi !== null ? `${p.psi}PSI` : "",
+          bits ? `BITS:${bits}` : (p.raw_hex || p.hex || "")
+        ].filter(Boolean).join(" | ");
+        if (summary) appendSdrStreamLine(summary);
+      }
+    }
+
+    function renderSdrStreamBox() {
+      const logEl = document.getElementById("wiz-sdr-stream-log");
+      const countEl = document.getElementById("wiz-sdr-count");
+      if (!logEl || !countEl) return;
+      countEl.textContent = `${sdrRxTotal} RX`;
+      if (sdrStreamEntries.length === 0) {
+        logEl.innerHTML = `<span class="sdr-stream-empty">Waiting for SDR RF/bit frames...</span>`;
+      } else {
+        logEl.textContent = sdrStreamEntries.join("\n");
+      }
+    }
     let pressureUnit = localStorage.getItem("tpms_unit_p") || "PSI";
     let tempUnit = localStorage.getItem("tpms_unit_t") || "C";
 
@@ -435,7 +541,13 @@
             const line = streamBuffer.substring(0, idx).trim();
             streamBuffer = streamBuffer.substring(idx + 1);
             if (line) {
-              try { render(JSON.parse(line)); } catch(err){}
+              try {
+                const parsed = JSON.parse(line);
+                recordSdrStreamFromPayload(parsed);
+                render(parsed);
+              } catch(err) {
+                appendSdrStreamLine(line);
+              }
             }
           }
         });
@@ -483,6 +595,7 @@
         document.getElementById("wiz-profile-title").textContent = `${data.wizard_profile_name.toUpperCase()} CALIBRATION`;
         document.getElementById("wiz-step-name").textContent = `STEP ${data.step_num}/${data.total_steps}: ${data.step}`;
         document.getElementById("btn-sim-step").style.display = data.mock_mode ? "block" : "none";
+        renderSdrStreamBox();
         return;
       }
       document.getElementById("modal-wiz").classList.remove("active");
