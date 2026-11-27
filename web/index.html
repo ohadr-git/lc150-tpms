@@ -36,7 +36,12 @@
       align-items: center; justify-content: space-between; padding: 0 14px;
       border-bottom: 1px solid var(--card-border); flex-shrink: 0; z-index: 10;
     }
-    .brand-title { font-size: 13px; font-weight: 800; letter-spacing: 0.5px; }
+    .brand-title { font-size: 13px; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 145px; }
+    .version-pill {
+      font-size: 10px; font-weight: 800; padding: 3px 7px; border-radius: 6px;
+      background: rgba(136, 150, 171, 0.14); color: var(--text-muted);
+      border: 1px solid var(--card-border); font-family: monospace; letter-spacing: 0.3px;
+    }
     .header-pills { display: flex; gap: 8px; align-items: center; }
     .mode-pill {
       font-size: 10px; font-weight: 800; padding: 4px 8px; border-radius: 6px;
@@ -158,6 +163,7 @@
   <!-- HEADER -->
   <header>
     <div class="brand-title" id="brand-lbl">LAND CRUISER 150</div>
+    <div class="version-pill" id="app-version">v1.2-live-sdr</div>
     <div class="header-pills">
       <div class="mode-pill" id="pill-mode">HIGHWAY</div>
       <div class="status-badge status-disconnected" id="ble-badge">OFFLINE</div>
@@ -360,6 +366,7 @@
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
 
+    const APP_VERSION = "v1.2-live-sdr";
     const UART_SVC = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_RX  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
     const UART_TX  = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
@@ -476,6 +483,7 @@
       document.getElementById("modal-wiz").classList.remove("active");
 
       document.getElementById("brand-lbl").textContent = data.name.toUpperCase();
+      document.getElementById("app-version").textContent = data.version || APP_VERSION;
       const pillMode = document.getElementById("pill-mode");
       pillMode.textContent = data.mode;
       pillMode.className = data.mode === "OFFROAD" ? "mode-pill offroad" : "mode-pill";

@@ -10,6 +10,7 @@
 - Project documentation (`README.md` and `CHANGELOG.md`).
 
 ### Fixed
+- Added visible version badge (`v1.2-live-sdr`) in the top header between the vehicle name and driving mode in `web/index.html` so offline/installed builds can be verified at a glance.
 - BLE RX command chunking (20-byte MTU packets) in `web/index.html` and newline-buffered reassembly in `daemon/tpms_ble_daemon.py` so long commands like `PROFILE:WIZARD:START:<id>` are never truncated.
 - Added `tx_lock` around BLE GATT notifications in `daemon/tpms_ble_daemon.py` to prevent concurrent JSON chunk interleaving/corruption.
 - Moved command-triggered `broadcast_telemetry()` onto a background thread so BlueZ `WriteValue` callbacks never block.
