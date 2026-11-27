@@ -6,6 +6,9 @@ HEARTBEAT_S = 5.0
 # Read by tpms_ble_daemon.py Outbox. Increase only when ATT MTU negotiation provides a larger payload; decrease if notifications drop.
 CHUNK_BYTES_DEFAULT = 20
 
+# Read by tpms_core.py Outbox.update_mtu. Caps BLE notification chunk size below the GATT 512-byte limit for Raspberry Pi 3 stability; decrease if notifications drop.
+CHUNK_BYTES_MAX = 20
+
 # Read by tpms_ble_daemon.py Outbox. Increase if BlueZ drops notification chunks; decrease to speed up message delivery.
 CHUNK_INTERVAL_MS = 12
 

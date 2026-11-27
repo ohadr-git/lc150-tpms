@@ -545,7 +545,6 @@
         const txChar = await service.getCharacteristic(UART_TX);
 
         lineDecoder = createLineDecoder();
-        await txChar.startNotifications();
         txChar.addEventListener("characteristicvaluechanged", (e) => {
           const lines = lineDecoder.push(e.target.value);
           for (const line of lines) {
@@ -557,6 +556,7 @@
             }
           }
         });
+        await txChar.startNotifications();
 
         bleConnected = true;
         document.getElementById("btn-ble").textContent = "DISCONNECT";
@@ -608,6 +608,10 @@
         renderState();
       } else if (kind === "state") {
         latestState = msg;
+        if (!latestConfig && (!window._lastPingRetryAt || (Date.now() - window._lastPingRetryAt) > 5000)) {
+          window._lastPingRetryAt = Date.now();
+          sendCmd("PING");
+        }
         if (msg.app_state !== "WIZARD") {
           document.getElementById("modal-wiz").classList.remove("active");
         }
