@@ -1,12 +1,27 @@
 #!/usr/bin/env python3
-import os, sys, time, json, random, logging, threading, subprocess
+import os, sys, time, json, random, logging, threading, subprocess, argparse, atexit
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-MOCK_MODE = True
+
+parser = argparse.ArgumentParser(description="LC150 TPMS BLE Gateway Daemon")
+parser.add_argument("--mock", action="store_true", help="Run with simulated tire data instead of live RTL-SDR")
+args, _ = parser.parse_known_args()
+
+MOCK_MODE = args.mock or (os.environ.get("TPMS_MOCK", "0") == "1")
 BOOT_DIR = "/boot/firmware" if os.path.exists("/boot/firmware") else "/boot"
 CONFIG_FILE = os.path.join(BOOT_DIR, "tpms_config.json")
+
+RTL_CMD = [
+    "rtl_433",
+    "-f", "433.92M",
+    "-s", "250k",
+    "-C", "si",
+    "-M", "time:unix",
+    "-M", "level",
+    "-F", "json"
+]
 
 UART_SVC_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 UART_RX_UUID  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
@@ -25,11 +40,13 @@ state_lock = threading.Lock()
 APP_STATE = "MONITOR"
 SYSTEM_MODE = "HIGHWAY"
 sdr_healthy = True if MOCK_MODE else False
+rtl_proc = None
 config_data = {}
 tires = {}
 wizard_target_profile = ""
 wizard_step_idx = 0
 wizard_bonded = {}
+wizard_baselines = {}
 tx_characteristic = None
 
 DEFAULT_CONFIG = {
@@ -69,6 +86,17 @@ DEFAULT_CONFIG = {
     }
   }
 }
+
+def cleanup_rtl():
+    global rtl_proc
+    if rtl_proc and rtl_proc.poll() is None:
+        rtl_proc.terminate()
+        try:
+            rtl_proc.wait(timeout=2)
+        except Exception:
+            rtl_proc.kill()
+
+atexit.register(cleanup_rtl)
 
 def load_config():
     global config_data
@@ -113,14 +141,24 @@ def reset_tire_data():
     now = time.time()
     tires = {}
     for w in wheels:
-        tires[w] = {
-            "psi": round(base_p + random.uniform(-0.3, 0.3), 1),
-            "temp": 24,
-            "sensor_id": rev_sensors.get(w, "UNPAIRED"),
-            "rssi": -65,
-            "battery": "OK",
-            "last_seen": now
-        }
+        if MOCK_MODE:
+            tires[w] = {
+                "psi": round(base_p + random.uniform(-0.3, 0.3), 1),
+                "temp": 24,
+                "sensor_id": rev_sensors.get(w, "UNPAIRED"),
+                "rssi": -65,
+                "battery": "OK",
+                "last_seen": now
+            }
+        else:
+            tires[w] = {
+                "psi": None,
+                "temp": None,
+                "sensor_id": rev_sensors.get(w, "UNPAIRED"),
+                "rssi": None,
+                "battery": "--",
+                "last_seen": None
+            }
 
 class Characteristic(dbus.service.Object):
     def __init__(self, bus, index, uuid, flags, service):
@@ -215,10 +253,9 @@ class BleAdvertisement(dbus.service.Object):
     def Release(self): pass
 
 def handle_incoming_command(cmd):
-    global APP_STATE, SYSTEM_MODE, wizard_step_idx, wizard_target_profile, wizard_bonded
+    global APP_STATE, SYSTEM_MODE, wizard_step_idx, wizard_target_profile, wizard_bonded, wizard_baselines
     with state_lock:
         logging.info(f"Command received: {cmd[:60]}")
-        # PROFILE SELECTION (Enforces new allowlist & resets viewport)
         if cmd.startswith("PROFILE:SELECT:"):
             pid = cmd.split(":")[-1]
             if pid in config_data.get("profiles", {}):
@@ -227,7 +264,6 @@ def handle_incoming_command(cmd):
                 reset_tire_data(); persist_config()
                 logging.info(f"Switched active profile to: {pid}")
 
-        # PROFILE CREATION
         elif cmd.startswith("PROFILE:CREATE:"):
             try:
                 payload = json.loads(cmd[len("PROFILE:CREATE:"):])
@@ -239,7 +275,6 @@ def handle_incoming_command(cmd):
             except Exception as e:
                 logging.error(f"PROFILE:CREATE err: {e}")
 
-        # PROFILE DELETION
         elif cmd.startswith("PROFILE:DELETE:"):
             pid = cmd.split(":")[-1]
             if pid in config_data.get("profiles", {}) and len(config_data["profiles"]) > 1:
@@ -248,7 +283,6 @@ def handle_incoming_command(cmd):
                     config_data["active_profile"] = list(config_data["profiles"].keys())[0]
                 reset_tire_data(); persist_config()
 
-        # PROFILE-SCOPED THRESHOLDS UPDATE
         elif cmd.startswith("PROFILE:THRESHOLDS:"):
             try:
                 payload = json.loads(cmd[len("PROFILE:THRESHOLDS:"):])
@@ -260,7 +294,6 @@ def handle_incoming_command(cmd):
             except Exception as e:
                 logging.error(f"PROFILE:THRESHOLDS err: {e}")
 
-        # PROFILE-SCOPED TIRE ROTATION (Manipulates sensor mapping for target profile)
         elif cmd.startswith("PROFILE:TIRES:ROTATE:"):
             try:
                 payload = json.loads(cmd[len("PROFILE:TIRES:ROTATE:"):])
@@ -280,7 +313,6 @@ def handle_incoming_command(cmd):
             except Exception as e:
                 logging.error(f"PROFILE:TIRES:ROTATE err: {e}")
 
-        # PROFILE-SCOPED MANUAL SENSOR ID ASSIGN
         elif cmd.startswith("PROFILE:SENSOR:MANUAL_BIND:"):
             try:
                 payload = json.loads(cmd[len("PROFILE:SENSOR:MANUAL_BIND:"):])
@@ -289,7 +321,6 @@ def handle_incoming_command(cmd):
                 sensor_id = payload.get("sensor_id", "").upper().strip()
                 if pid in config_data.get("profiles", {}) and wheel and sensor_id:
                     prof = config_data["profiles"][pid]
-                    # Remove any existing sensor bound to this wheel or using this ID
                     prof["sensors"] = {k: v for k, v in prof.get("sensors", {}).items() if v != wheel and k != sensor_id}
                     prof["sensors"][sensor_id] = wheel
                     persist_config()
@@ -299,7 +330,6 @@ def handle_incoming_command(cmd):
             except Exception as e:
                 logging.error(f"PROFILE:SENSOR:MANUAL_BIND err: {e}")
 
-        # PROFILE-SCOPED PAIRING WIZARD START
         elif cmd.startswith("PROFILE:WIZARD:START:"):
             pid = cmd.split(":")[-1]
             if pid in config_data.get("profiles", {}):
@@ -307,15 +337,16 @@ def handle_incoming_command(cmd):
                 APP_STATE = "WIZARD"
                 wizard_step_idx = 0
                 wizard_bonded = {}
+                wizard_baselines = {}
                 logging.info(f"Starting wizard specifically for profile: {pid}")
 
         elif cmd == "WIZARD:CANCEL":
             APP_STATE = "MONITOR"
+            wizard_baselines = {}
             logging.info("Wizard cancelled, returning to monitor")
 
-        # SIMULATE PRESSURE STEP IN WIZARD
         elif cmd == "SIM:DEFLATE_STEP":
-            if APP_STATE == "WIZARD" and wizard_target_profile in config_data.get("profiles", {}):
+            if MOCK_MODE and APP_STATE == "WIZARD" and wizard_target_profile in config_data.get("profiles", {}):
                 prof = config_data["profiles"][wizard_target_profile]
                 wheels = prof.get("wheels", [])
                 if wizard_step_idx < len(wheels):
@@ -323,25 +354,144 @@ def handle_incoming_command(cmd):
                     sim_id = f"0{random.randint(10,99)}D{random.randint(10,99)}"
                     wizard_bonded[sim_id] = w
                     wizard_step_idx += 1
-                    logging.info(f"[{wizard_target_profile}] Bonded {sim_id} -> {w}. Step: {wizard_step_idx}/{len(wheels)}")
+                    logging.info(f"[{wizard_target_profile}] Sim bonded {sim_id} -> {w}. Step: {wizard_step_idx}/{len(wheels)}")
                     if wizard_step_idx >= len(wheels):
                         prof["sensors"] = wizard_bonded
                         persist_config()
                         if wizard_target_profile == config_data.get("active_profile"):
                             reset_tire_data()
                         APP_STATE = "MONITOR"
-                        logging.info(f"Wizard completed for {wizard_target_profile}")
 
-        # SIMULATE HIGHWAY / OFFROAD MODE TOGGLE
         elif cmd == "SIM:TOGGLE_MODE":
             SYSTEM_MODE = "OFFROAD" if SYSTEM_MODE == "HIGHWAY" else "HIGHWAY"
-            prof = get_active_profile()
-            tgt = 18.0 if SYSTEM_MODE == "OFFROAD" else prof.get("thresholds", {}).get("target_psi", 35.0)
-            for w in tires:
-                if w != "SP":
-                    tires[w]["psi"] = tgt + round(random.uniform(-0.3, 0.3), 1)
+            if MOCK_MODE:
+                prof = get_active_profile()
+                tgt = 18.0 if SYSTEM_MODE == "OFFROAD" else prof.get("thresholds", {}).get("target_psi", 35.0)
+                for w in tires:
+                    if w != "SP":
+                        tires[w]["psi"] = tgt + round(random.uniform(-0.3, 0.3), 1)
 
     broadcast_telemetry()
+
+def normalize_tpms_frame(raw):
+    if raw.get("type") != "TPMS":
+        return None
+    sensor_id = str(raw.get("id", "")).upper().strip()
+    if sensor_id.startswith("0X"):
+        sensor_id = sensor_id[2:]
+    if not sensor_id:
+        return None
+
+    if "pressure_kPa" in raw:
+        psi = float(raw["pressure_kPa"]) / 6.89476
+    elif "pressure_PSI" in raw:
+        psi = float(raw["pressure_PSI"])
+    elif "pressure_bar" in raw:
+        psi = float(raw["pressure_bar"]) * 14.5038
+    else:
+        return None
+
+    temp_c = round(float(raw["temperature_C"]), 1) if "temperature_C" in raw else None
+    bat_raw = raw.get("battery_ok", 1)
+    battery = "OK" if bat_raw in (1, True, "OK") else "LOW"
+    rssi = round(float(raw["rssi"]), 1) if "rssi" in raw else None
+
+    return {
+        "id": sensor_id,
+        "psi": round(psi, 1),
+        "temp": temp_c,
+        "battery": battery,
+        "rssi": rssi
+    }
+
+def process_live_tpms_packet(pkt):
+    global APP_STATE, SYSTEM_MODE, wizard_step_idx, wizard_bonded, wizard_baselines
+    changed = False
+    with state_lock:
+        sid = pkt["id"]
+        if APP_STATE == "WIZARD" and wizard_target_profile in config_data.get("profiles", {}):
+            if sid not in wizard_bonded:
+                if sid not in wizard_baselines:
+                    wizard_baselines[sid] = pkt["psi"]
+                    logging.info(f"[WIZARD] Baseline for {sid}: {pkt['psi']} PSI")
+                elif (wizard_baselines[sid] - pkt["psi"]) >= 1.5:
+                    prof = config_data["profiles"][wizard_target_profile]
+                    wheels = prof.get("wheels", [])
+                    if wizard_step_idx < len(wheels):
+                        w = wheels[wizard_step_idx]
+                        wizard_bonded[sid] = w
+                        wizard_step_idx += 1
+                        wizard_baselines = {}
+                        changed = True
+                        logging.info(f"[WIZARD] Deflation detected! Bonded {sid} -> {w} ({wizard_step_idx}/{len(wheels)})")
+                        if wizard_step_idx >= len(wheels):
+                            prof["sensors"] = wizard_bonded
+                            persist_config()
+                            if wizard_target_profile == config_data.get("active_profile"):
+                                reset_tire_data()
+                            APP_STATE = "MONITOR"
+                            logging.info(f"[WIZARD] Completed for {wizard_target_profile}")
+        elif APP_STATE == "MONITOR":
+            prof = get_active_profile()
+            sensors = prof.get("sensors", {})
+            wheel = sensors.get(sid)
+            if wheel and wheel in tires:
+                tires[wheel]["psi"] = pkt["psi"]
+                tires[wheel]["temp"] = pkt["temp"]
+                tires[wheel]["battery"] = pkt["battery"]
+                tires[wheel]["rssi"] = pkt["rssi"]
+                tires[wheel]["last_seen"] = time.time()
+                changed = True
+                logging.info(f"[LIVE] {wheel} ({sid}): {pkt['psi']} PSI, {pkt['temp']} C, RSSI {pkt['rssi']}")
+
+                th = prof.get("thresholds", {})
+                if th.get("offroad_enabled", False):
+                    road_pressures = [d["psi"] for w, d in tires.items() if w != "SP" and d["psi"] is not None]
+                    if road_pressures:
+                        avg_psi = sum(road_pressures) / len(road_pressures)
+                        if SYSTEM_MODE == "HIGHWAY" and avg_psi <= th.get("offroad_enter_psi", 24.0):
+                            SYSTEM_MODE = "OFFROAD"
+                            logging.info(f"Auto-switched to OFFROAD (avg {avg_psi:.1f} PSI)")
+                        elif SYSTEM_MODE == "OFFROAD" and avg_psi >= th.get("offroad_exit_psi", 29.0):
+                            SYSTEM_MODE = "HIGHWAY"
+                            logging.info(f"Auto-switched to HIGHWAY (avg {avg_psi:.1f} PSI)")
+    if changed:
+        broadcast_telemetry()
+
+def rtl_433_worker():
+    global sdr_healthy, rtl_proc
+    while True:
+        try:
+            logging.info(f"Starting rtl_433: {' '.join(RTL_CMD)}")
+            rtl_proc = subprocess.Popen(
+                RTL_CMD,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1
+            )
+            sdr_healthy = True
+            broadcast_telemetry()
+            for line in rtl_proc.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    raw = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                pkt = normalize_tpms_frame(raw)
+                if pkt:
+                    process_live_tpms_packet(pkt)
+        except Exception as e:
+            logging.error(f"rtl_433 worker error: {e}")
+        finally:
+            sdr_healthy = False
+            if rtl_proc and rtl_proc.poll() is None:
+                rtl_proc.terminate()
+            broadcast_telemetry()
+        logging.warning("rtl_433 exited; restarting in 3s...")
+        time.sleep(3)
 
 def broadcast_telemetry():
     if not tx_characteristic: return
@@ -363,12 +513,12 @@ def broadcast_telemetry():
         now = time.time()
         for w, d in tires.items():
             tires_out[w] = {
-                "psi": round(d["psi"], 1),
+                "psi": round(d["psi"], 1) if d["psi"] is not None else None,
                 "temp": d["temp"],
                 "sensor_id": d["sensor_id"],
                 "battery": d["battery"],
                 "rssi": d["rssi"],
-                "last_seen_sec": int(now - d["last_seen"])
+                "last_seen_sec": int(now - d["last_seen"]) if d["last_seen"] is not None else None
             }
 
         if APP_STATE == "WIZARD":
@@ -376,6 +526,7 @@ def broadcast_telemetry():
             wheels = w_prof.get("wheels", [])
             payload = {
                 "state": "WIZARD",
+                "mock_mode": MOCK_MODE,
                 "wizard_profile_id": wizard_target_profile,
                 "wizard_profile_name": w_prof.get("name", "Vehicle"),
                 "step": wheels[wizard_step_idx] if wizard_step_idx < len(wheels) else "DONE",
@@ -388,6 +539,8 @@ def broadcast_telemetry():
             payload = {
                 "state": "MONITOR",
                 "mode": SYSTEM_MODE,
+                "mock_mode": MOCK_MODE,
+                "sdr_healthy": sdr_healthy,
                 "active_profile": config_data.get("active_profile"),
                 "name": prof.get("name", "Vehicle"),
                 "asset": prof.get("asset", "lc150_2015"),
@@ -400,13 +553,15 @@ def broadcast_telemetry():
     msg = json.dumps(payload) + "\n"
     tx_characteristic.send_notification(msg)
 
-def mock_telemetry_loop():
+def heartbeat_loop():
     while True:
-        time.sleep(2.0)
-        with state_lock:
-            if APP_STATE == "MONITOR":
-                for w in tires:
-                    tires[w]["psi"] = round(tires[w]["psi"] + random.uniform(-0.1, 0.1), 1)
+        time.sleep(2.0 if MOCK_MODE else 5.0)
+        if MOCK_MODE:
+            with state_lock:
+                if APP_STATE == "MONITOR":
+                    for w in tires:
+                        if tires[w]["psi"] is not None:
+                            tires[w]["psi"] = round(tires[w]["psi"] + random.uniform(-0.1, 0.1), 1)
         broadcast_telemetry()
 
 def main():
@@ -423,8 +578,10 @@ def main():
     service_manager.RegisterApplication(app.get_path(), {}, reply_handler=lambda: None, error_handler=lambda e: logging.error(f"GATT Error: {e}"))
     ad_manager.RegisterAdvertisement(ad.get_path(), {}, reply_handler=lambda: logging.info("BLE Advertising Active"), error_handler=lambda e: logging.error(f"Ad Error: {e}"))
 
-    threading.Thread(target=mock_telemetry_loop, daemon=True).start()
-    logging.info("Daemon ready with profile-quarantined sensor allowlist")
+    if not MOCK_MODE:
+        threading.Thread(target=rtl_433_worker, daemon=True).start()
+    threading.Thread(target=heartbeat_loop, daemon=True).start()
+    logging.info(f"Daemon ready (mode={'MOCK' if MOCK_MODE else 'LIVE-SDR'})")
     GLib.MainLoop().run()
 
 if __name__ == "__main__": main()

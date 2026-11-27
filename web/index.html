@@ -85,7 +85,7 @@
     .layout-2W_TRAILER #card-LEFT  { grid-column: 1; }
     .layout-2W_TRAILER #card-RIGHT { grid-column: 3; }
 
-    /* TIRE CARD (Tappable for Read-Only Inspection) */
+    /* TIRE CARD */
     .tire-card {
       background: var(--card-bg); border-radius: 14px; padding: 8px 12px;
       border: 2px solid var(--card-border); display: flex; flex-direction: column;
@@ -94,6 +94,7 @@
     }
     .tire-card:active { transform: scale(0.97); }
     .tire-card.ok { border-color: var(--ok); }
+    .tire-card.waiting { border-color: var(--card-border); opacity: 0.78; }
     .tire-card.offroad { border-color: var(--offroad); box-shadow: 0 0 12px rgba(0, 180, 255, 0.4); }
 
     .card-hdr { font-size: 10px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; }
@@ -174,16 +175,16 @@
     <button class="btn-menu" id="btn-menu-open">MENU</button>
   </footer>
 
-  <!-- READ-ONLY SENSOR INSPECTOR (Triggered strictly by tapping tire cards on main screen) -->
+  <!-- READ-ONLY SENSOR INSPECTOR -->
   <div class="modal" id="modal-sensor-info">
     <div class="modal-box">
       <div class="modal-hdr" id="info-wheel-title">FRONT LEFT TELEMETRY</div>
-      <div class="sheet-row"><span class="sheet-label">BONDED SENSOR HEX ID</span><span class="sheet-val" id="info-sensor-id">04D3C1</span></div>
-      <div class="sheet-row"><span class="sheet-label">LIVE PRESSURE</span><span class="sheet-val" id="info-psi">34.2 PSI</span></div>
-      <div class="sheet-row"><span class="sheet-label">TEMPERATURE</span><span class="sheet-val" id="info-temp">24 °C</span></div>
-      <div class="sheet-row"><span class="sheet-label">SENSOR BATTERY</span><span class="sheet-val" id="info-bat" style="color:var(--ok);">OK</span></div>
-      <div class="sheet-row"><span class="sheet-label">SIGNAL RSSI</span><span class="sheet-val" id="info-rssi">-65 dBm</span></div>
-      <div class="sheet-row"><span class="sheet-label">LAST PACKET RECEIVED</span><span class="sheet-val" id="info-last-seen">4s ago</span></div>
+      <div class="sheet-row"><span class="sheet-label">BONDED SENSOR HEX ID</span><span class="sheet-val" id="info-sensor-id">--</span></div>
+      <div class="sheet-row"><span class="sheet-label">LIVE PRESSURE</span><span class="sheet-val" id="info-psi">--</span></div>
+      <div class="sheet-row"><span class="sheet-label">TEMPERATURE</span><span class="sheet-val" id="info-temp">--</span></div>
+      <div class="sheet-row"><span class="sheet-label">SENSOR BATTERY</span><span class="sheet-val" id="info-bat" style="color:var(--ok);">--</span></div>
+      <div class="sheet-row"><span class="sheet-label">SIGNAL RSSI</span><span class="sheet-val" id="info-rssi">--</span></div>
+      <div class="sheet-row"><span class="sheet-label">LAST PACKET RECEIVED</span><span class="sheet-val" id="info-last-seen">Waiting...</span></div>
       <p style="font-size:11px; color:var(--text-muted); margin: 14px 0 16px 0; text-align:center;">
         Sensor pairing and tire rotation actions are managed strictly inside Vehicle Profiles.
       </p>
@@ -196,8 +197,8 @@
     <div class="modal-box">
       <div class="modal-hdr">SYSTEM MANAGEMENT</div>
       <div style="display:flex; flex-direction:column; gap:10px;">
-        <button id="menu-btn-profiles" style="padding:14px;">🚗 VEHICLE PROFILES</button>
-        <button id="menu-btn-units" style="padding:14px;">📐 DISPLAY UNITS</button>
+        <button id="menu-btn-profiles" style="padding:14px;">VEHICLE PROFILES</button>
+        <button id="menu-btn-units" style="padding:14px;">DISPLAY UNITS</button>
       </div>
       <button id="menu-btn-close" style="width:100%; margin-top:16px; background:#ef4444;">CLOSE</button>
     </div>
@@ -213,7 +214,7 @@
     </div>
   </div>
 
-  <!-- PROFILE SENSOR & THRESHOLD HUB (All mutations live here) -->
+  <!-- PROFILE SENSOR & THRESHOLD HUB -->
   <div class="modal" id="modal-profile-hub">
     <div class="modal-box">
       <div class="modal-hdr" id="hub-profile-name">MANAGE: LAND CRUISER 150</div>
@@ -225,9 +226,9 @@
         <div id="hub-sensor-list" style="margin-bottom:10px;"></div>
         
         <div style="display:flex; flex-direction:column; gap:8px;">
-          <button id="hub-btn-wizard" style="background:#2563eb; padding:12px;">📡 PAIRING / LEARN WIZARD</button>
-          <button id="hub-btn-rotate" style="padding:12px;">🔄 TIRE ROTATION TOOL</button>
-          <button id="hub-btn-manual-bind" style="padding:12px;">✏️ MANUAL SENSOR ID ASSIGN</button>
+          <button id="hub-btn-wizard" style="background:#2563eb; padding:12px;">PAIRING / LEARN WIZARD</button>
+          <button id="hub-btn-rotate" style="padding:12px;">TIRE ROTATION TOOL</button>
+          <button id="hub-btn-manual-bind" style="padding:12px;">MANUAL SENSOR ID ASSIGN</button>
         </div>
       </div>
 
@@ -257,20 +258,20 @@
     </div>
   </div>
 
-  <!-- SENSOR PAIRING WIZARD (Scoped to Target Profile) -->
+  <!-- SENSOR PAIRING WIZARD -->
   <div class="modal" id="modal-wiz">
     <div class="modal-box" style="text-align:center;">
       <h4 style="color:var(--offroad); margin-bottom:6px;" id="wiz-profile-title">LAND CRUISER 150 CALIBRATION</h4>
       <h2 id="wiz-step-name" style="margin-bottom:10px;">FRONT LEFT</h2>
       <p style="font-size:12px; color:var(--text-muted); margin-bottom:18px;">
-        Bleed ~2-3 PSI from this tire to trigger burst transmit, or simulate below:
+        Bleed ~2-3 PSI from this tire to trigger burst transmit and automatically bond its sensor ID.
       </p>
-      <button class="btn-primary" id="btn-sim-step" style="width:100%; margin-bottom:8px; padding:12px 0;">SIMULATE SENSOR DETECT</button>
+      <button class="btn-primary" id="btn-sim-step" style="width:100%; margin-bottom:8px; padding:12px 0; display:none;">SIMULATE SENSOR DETECT</button>
       <button id="btn-wiz-cancel" style="width:100%; background:var(--alert);">CANCEL</button>
     </div>
   </div>
 
-  <!-- TIRE ROTATION MODAL (Scoped to Target Profile) -->
+  <!-- TIRE ROTATION MODAL -->
   <div class="modal" id="modal-rotation">
     <div class="modal-box">
       <div class="modal-hdr" id="rot-profile-title">TIRE ROTATION</div>
@@ -278,7 +279,7 @@
         Re-maps sensor positions digitally for this specific profile.
       </p>
       <div style="display:flex; flex-direction:column; gap:8px;">
-        <button id="btn-rot-front-back" style="padding:12px;">FRONT ⇄ REAR SWAP</button>
+        <button id="btn-rot-front-back" style="padding:12px;">FRONT &lt;-&gt; REAR SWAP</button>
         <button id="btn-rot-x-cross" style="padding:12px;">X-PATTERN CROSS SWAP</button>
         <button id="btn-rot-spare" style="padding:12px;">5-WHEEL SPARE ROTATION</button>
       </div>
@@ -324,7 +325,7 @@
         <label>TARGET PRESSURE (PSI)</label>
         <input type="number" id="new-prof-target" value="35">
       </div>
-      <button class="btn-primary" id="btn-create-prof-save" style="width:100%; margin-bottom:8px;">CREATE & CONFIGURE</button>
+      <button class="btn-primary" id="btn-create-prof-save" style="width:100%; margin-bottom:8px;">CREATE &amp; CONFIGURE</button>
       <button id="btn-create-prof-cancel" style="width:100%; background:#ef4444;">CANCEL</button>
     </div>
   </div>
@@ -344,8 +345,8 @@
       <div class="form-group" style="margin-top:16px;">
         <label>TEMPERATURE UNIT</label>
         <div class="pill-group" id="unit-pills-t">
-          <div class="pill-opt selected" data-unit="C">°C</div>
-          <div class="pill-opt" data-unit="F">°F</div>
+          <div class="pill-opt selected" data-unit="C">&deg;C</div>
+          <div class="pill-opt" data-unit="F">&deg;F</div>
         </div>
       </div>
       <button id="btn-close-units" style="width:100%; margin-top:16px;">DONE</button>
@@ -364,18 +365,20 @@
     let rxChar = null;
     let streamBuffer = "";
     let activeData = null;
-    let targetProfileId = null; // Profile currently being managed in hub
+    let targetProfileId = null;
     let pressureUnit = localStorage.getItem("tpms_unit_p") || "PSI";
     let tempUnit = localStorage.getItem("tpms_unit_t") || "C";
 
     function formatPressure(psi) {
+      if (psi === null || psi === undefined || isNaN(psi)) return "--";
       if (pressureUnit === "BAR") return (psi * 0.0689476).toFixed(2);
       if (pressureUnit === "KPA") return Math.round(psi * 6.89476);
-      return psi.toFixed(1);
+      return Number(psi).toFixed(1);
     }
     function formatTemp(c) {
+      if (c === null || c === undefined || isNaN(c)) return "--";
       if (tempUnit === "F") return Math.round((c * 9/5) + 32);
-      return c;
+      return Math.round(c);
     }
 
     async function toggleConnect() {
@@ -428,10 +431,20 @@
     function render(data) {
       activeData = data;
 
+      const badge = document.getElementById("ble-badge");
+      if (data.mock_mode) {
+        badge.textContent = "MOCK";
+      } else if (data.sdr_healthy === false) {
+        badge.textContent = "SDR ERR";
+      } else {
+        badge.textContent = "LIVE SDR";
+      }
+
       if (data.state === "WIZARD") {
         document.getElementById("modal-wiz").classList.add("active");
         document.getElementById("wiz-profile-title").textContent = `${data.wizard_profile_name.toUpperCase()} CALIBRATION`;
         document.getElementById("wiz-step-name").textContent = `STEP ${data.step_num}/${data.total_steps}: ${data.step}`;
+        document.getElementById("btn-sim-step").style.display = data.mock_mode ? "block" : "none";
         return;
       }
       document.getElementById("modal-wiz").classList.remove("active");
@@ -443,7 +456,6 @@
 
       if (data.asset) document.getElementById("chassis-img").src = `assets/${data.asset}.svg`;
 
-      // Layout Grid Rebuild
       const grid = document.getElementById("canvas-grid");
       const targetClass = `grid-canvas layout-${data.layout}`;
       if (grid.className !== targetClass) grid.className = targetClass;
@@ -452,13 +464,13 @@
       for (const [wKey, tData] of Object.entries(data.tires)) {
         const card = document.createElement("div");
         card.id = `card-${wKey}`;
-        card.className = data.mode === "OFFROAD" ? "tire-card offroad" : "tire-card ok";
+        const hasSignal = tData.psi !== null && tData.psi !== undefined;
+        card.className = !hasSignal ? "tire-card waiting" : (data.mode === "OFFROAD" ? "tire-card offroad" : "tire-card ok");
         card.innerHTML = `
           <div class="card-hdr">${wKey.replace('_', ' ')}</div>
           <div class="card-val"><span>${formatPressure(tData.psi)}</span><span class="card-unit">${pressureUnit}</span></div>
-          <div class="card-ftr"><span>${formatTemp(tData.temp)}°${tempUnit}</span><span>ID: ${tData.sensor_id}</span></div>
+          <div class="card-ftr"><span>${formatTemp(tData.temp)}&deg;${tempUnit}</span><span>ID: ${tData.sensor_id}</span></div>
         `;
-        // Strictly Read-Only Inspection on Main Screen
         card.onclick = () => openSensorInfoSheet(wKey, tData);
         grid.appendChild(card);
       }
@@ -468,20 +480,18 @@
       }
     }
 
-    // MAIN SCREEN READ-ONLY SENSOR INSPECTOR
     function openSensorInfoSheet(wheel, tData) {
       document.getElementById("info-wheel-title").textContent = `${wheel.replace('_', ' ')} TELEMETRY`;
       document.getElementById("info-sensor-id").textContent = tData.sensor_id;
-      document.getElementById("info-psi").textContent = `${formatPressure(tData.psi)} ${pressureUnit}`;
-      document.getElementById("info-temp").textContent = `${formatTemp(tData.temp)} °${tempUnit}`;
-      document.getElementById("info-bat").textContent = tData.battery;
-      document.getElementById("info-rssi").textContent = `${tData.rssi} dBm`;
-      document.getElementById("info-last-seen").textContent = `${tData.last_seen_sec}s ago`;
+      document.getElementById("info-psi").textContent = tData.psi !== null ? `${formatPressure(tData.psi)} ${pressureUnit}` : "Waiting for signal";
+      document.getElementById("info-temp").textContent = tData.temp !== null ? `${formatTemp(tData.temp)} °${tempUnit}` : "--";
+      document.getElementById("info-bat").textContent = tData.battery || "--";
+      document.getElementById("info-rssi").textContent = tData.rssi !== null ? `${tData.rssi} dBm` : "--";
+      document.getElementById("info-last-seen").textContent = tData.last_seen_sec !== null ? `${tData.last_seen_sec}s ago` : "No packet yet";
       document.getElementById("modal-sensor-info").classList.add("active");
     }
     document.getElementById("btn-close-sensor-info").onclick = closeModals;
 
-    // PROFILE HUB LOGIC (All mutating sensor actions live here)
     function openProfileHub(pId) {
       targetProfileId = pId;
       refreshProfileHub(true);
@@ -511,7 +521,6 @@
         };
       }
 
-      // Populate Sensor Inventory for this specific profile
       const sList = document.getElementById("hub-sensor-list");
       sList.innerHTML = "";
       const revSensors = {};
@@ -526,7 +535,6 @@
         sList.appendChild(item);
       });
 
-      // Thresholds Inputs (Only update when explicitly opened or saved, never clobber during active user edits)
       if (updateInputs) {
         document.getElementById("hub-th-target").value = prof.thresholds.target_psi ?? 35;
         document.getElementById("hub-th-low").value = prof.thresholds.highway_low_psi ?? 28;
@@ -534,20 +542,17 @@
         document.getElementById("hub-th-floor").value = prof.thresholds.trail_min_safe_psi ?? 12;
       }
 
-      // Wizard Trigger
       document.getElementById("hub-btn-wizard").onclick = () => {
         closeModals();
         sendCmd(`PROFILE:WIZARD:START:${prof.id}`);
       };
 
-      // Rotation Trigger
       document.getElementById("hub-btn-rotate").onclick = () => {
         closeModals();
         document.getElementById("rot-profile-title").textContent = `ROTATE: ${prof.name.toUpperCase()}`;
         document.getElementById("modal-rotation").classList.add("active");
       };
 
-      // Manual Bind Trigger
       document.getElementById("hub-btn-manual-bind").onclick = () => {
         closeModals();
         const sel = document.getElementById("bind-wheel-select");
@@ -560,7 +565,6 @@
         document.getElementById("modal-manual-bind").classList.add("active");
       };
 
-      // Delete Trigger
       document.getElementById("hub-btn-delete-prof").onclick = () => {
         if (confirm(`Delete profile '${prof.name}'?`)) {
           sendCmd(`PROFILE:DELETE:${prof.id}`);
@@ -569,7 +573,6 @@
       };
     }
 
-    // ROTATION ACTIONS
     document.getElementById("btn-rot-front-back").onclick = () => {
       sendCmd(`PROFILE:TIRES:ROTATE:${JSON.stringify({id: targetProfileId, swap_map: {"FL":"RL","RL":"FL","FR":"RR","RR":"FR"}})}`);
       openProfileHub(targetProfileId);
@@ -584,7 +587,6 @@
     };
     document.getElementById("btn-close-rot").onclick = () => openProfileHub(targetProfileId);
 
-    // MANUAL BIND ACTION
     document.getElementById("btn-save-manual-bind").onclick = () => {
       const wheel = document.getElementById("bind-wheel-select").value;
       const hex = document.getElementById("bind-sensor-hex").value.trim();
@@ -595,7 +597,6 @@
     };
     document.getElementById("btn-close-manual-bind").onclick = () => openProfileHub(targetProfileId);
 
-    // THRESHOLDS SAVE ACTION
     document.getElementById("hub-btn-save-thresholds").onclick = () => {
       const target = parseFloat(document.getElementById("hub-th-target").value);
       const low = parseFloat(document.getElementById("hub-th-low").value);
@@ -618,7 +619,6 @@
         }
       };
 
-      // Optimistically update local activeData so any immediate re-render does not revert
       if (activeData && activeData.profiles) {
         const p = activeData.profiles.find(x => x.id === targetProfileId);
         if (p && p.thresholds) {
@@ -630,7 +630,7 @@
       
       const btn = document.getElementById("hub-btn-save-thresholds");
       const origText = btn.textContent;
-      btn.textContent = "SAVED ✓";
+      btn.textContent = "SAVED";
       btn.style.background = "var(--ok)";
       btn.style.color = "#000";
       setTimeout(() => {
@@ -640,11 +640,9 @@
       }, 1500);
     };
 
-    // WIZARD CONTROLS
     document.getElementById("btn-sim-step").onclick = () => sendCmd("SIM:DEFLATE_STEP");
     document.getElementById("btn-wiz-cancel").onclick = () => sendCmd("WIZARD:CANCEL");
 
-    // MODAL FLOW HELPERS
     function closeModals() {
       document.querySelectorAll(".modal").forEach(m => m.classList.remove("active"));
     }
@@ -670,7 +668,7 @@
           btn.style.padding = "14px";
           btn.style.background = isActive ? "rgba(0, 180, 255, 0.2)" : "#1e293b";
           btn.style.border = isActive ? "1px solid var(--offroad)" : "1px solid var(--card-border)";
-          btn.innerHTML = `<span>${p.name} ${isActive ? '<strong style="color:var(--offroad)">(ACTIVE)</strong>' : ''}</span><span style="font-size:11px; color:var(--text-muted);">MANAGE ⚙️</span>`;
+          btn.innerHTML = `<span>${p.name} ${isActive ? '<strong style="color:var(--offroad)">(ACTIVE)</strong>' : ''}</span><span style="font-size:11px; color:var(--text-muted);">MANAGE</span>`;
           btn.onclick = () => openProfileHub(p.id);
           list.appendChild(btn);
         });
@@ -688,7 +686,6 @@
       document.getElementById("menu-btn-profiles").click();
     };
 
-    // CREATE PROFILE FLOW
     document.getElementById("btn-create-prof-open").onclick = () => {
       closeModals();
       document.getElementById("modal-create-prof").classList.add("active");
@@ -736,7 +733,6 @@
       openProfileHub(id);
     };
 
-    // UNITS FLOW
     document.getElementById("menu-btn-units").onclick = () => {
       closeModals();
       document.getElementById("modal-units").classList.add("active");

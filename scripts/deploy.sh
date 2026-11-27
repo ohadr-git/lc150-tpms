@@ -5,6 +5,22 @@ BOOT_DIR="/boot/firmware"
 [ ! -d "$BOOT_DIR" ] && BOOT_DIR="/boot"
 
 echo "=== Deploying LC150 TPMS ==="
+
+if ! command -v rtl_433 >/dev/null 2>&1; then
+    echo "Installing rtl-433 and rtl-sdr..."
+    sudo apt-get update && sudo apt-get install -y rtl-433 rtl-sdr
+fi
+
+if [ ! -f /etc/modprobe.d/blacklist-rtlsdr.conf ]; then
+    echo "Blacklisting conflicting DVB-T kernel drivers..."
+    cat << 'EOF' | sudo tee /etc/modprobe.d/blacklist-rtlsdr.conf >/dev/null
+blacklist dvb_usb_rtl28xxu
+blacklist rtl2832
+blacklist rtl2830
+blacklist dvb_usb_v2
+EOF
+fi
+
 if [ ! -f "$BOOT_DIR/tpms_config.json" ]; then
     sudo cp "$REPO_DIR/config/tpms_config.example.json" "$BOOT_DIR/tpms_config.json"
 fi
