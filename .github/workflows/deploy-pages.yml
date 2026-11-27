@@ -30,7 +30,7 @@ jobs:
         run: python3 -m unittest discover -s tests -v
 
       - name: JS unit tests
-        run: node --test tests/js/*.test.js
+        run: node --test tests/js/
 
   build:
     runs-on: ubuntu-latest
