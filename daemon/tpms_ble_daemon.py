@@ -1,12 +1,34 @@
 #!/usr/bin/env python3
-import os, sys, time, json, random, logging, threading
+import os, sys, time, json, random, logging, threading, copy
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 
 try:
-    from tpms_config import ConfigError, ConfigStore, default_config
+    from tpms_config import ConfigError, ConfigStore, default_config, validate_config
+    from tpms_protocol import (
+        CommandFramer,
+        IdempotencyCache,
+        ProtocolError,
+        decode_command,
+        encode_message,
+        error_response,
+        parse_legacy_command,
+        success_response,
+    )
+    from tpms_transport import NotificationSender, TransportBusy
 except ImportError:
-    from daemon.tpms_config import ConfigError, ConfigStore, default_config
+    from daemon.tpms_config import ConfigError, ConfigStore, default_config, validate_config
+    from daemon.tpms_protocol import (
+        CommandFramer,
+        IdempotencyCache,
+        ProtocolError,
+        decode_command,
+        encode_message,
+        error_response,
+        parse_legacy_command,
+        success_response,
+    )
+    from daemon.tpms_transport import NotificationSender, TransportBusy
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 MOCK_MODE = True
@@ -36,6 +58,8 @@ wizard_target_profile = ""
 wizard_step_idx = 0
 wizard_bonded = {}
 tx_characteristic = None
+notification_sender = None
+idempotency_cache = IdempotencyCache()
 
 DEFAULT_CONFIG = default_config()
 config_store = None
@@ -118,7 +142,7 @@ class Characteristic(dbus.service.Object):
     def StartNotify(self):
         self.notifying = True
         logging.info("BLE Client Subscribed. Streaming state...")
-        threading.Thread(target=broadcast_telemetry, daemon=True).start()
+        broadcast_telemetry()
     @dbus.service.method(GATT_CHRC_IFACE)
     def StopNotify(self):
         self.notifying = False
@@ -126,30 +150,28 @@ class Characteristic(dbus.service.Object):
 class UartTxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
         super().__init__(bus, index, UART_TX_UUID, ['notify'], service)
+    def emit_chunk(self, chunk):
+        if not self.notifying:
+            return
+        try:
+            self.PropertiesChanged(GATT_CHRC_IFACE, {'Value': dbus.ByteArray(chunk)}, [])
+        except Exception as error:
+            logging.error("BLE send err: %s", error)
     def send_notification(self, text):
-        if not self.notifying: return
-        data = (text if text.endswith('\n') else text + '\n').encode('utf-8')
-        for i in range(0, len(data), 20):
-            chunk = data[i:i + 20]
-            try:
-                self.PropertiesChanged(GATT_CHRC_IFACE, {'Value': dbus.ByteArray(chunk)}, [])
-            except Exception as e:
-                logging.error(f"BLE send err: {e}")
-                break
-            time.sleep(0.012)
+        enqueue_text(text, telemetry=False)
     @dbus.service.signal(DBUS_PROP_IFACE, signature='sa{sv}as')
     def PropertiesChanged(self, interface, changed, invalidated): pass
 
 class UartRxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
         super().__init__(bus, index, UART_RX_UUID, ['write', 'write-without-response'], service)
+        self.framer = CommandFramer()
     @dbus.service.method(GATT_CHRC_IFACE, in_signature='aya{sv}')
     def WriteValue(self, value, options):
         try:
-            cmd = bytes(value).decode('utf-8').strip()
-            handle_incoming_command(cmd)
-        except Exception as e:
-            logging.error(f"BLE cmd execution err: {e}")
+            handle_protocol_frame(bytes(value), self.framer)
+        except Exception as error:
+            logging.error("BLE cmd execution err: %s", error)
 
 class UartService(dbus.service.Object):
     def __init__(self, bus, index):
@@ -194,134 +216,260 @@ class BleAdvertisement(dbus.service.Object):
     @dbus.service.method(LE_ADVERTISEMENT_IFACE, in_signature='', out_signature='')
     def Release(self): pass
 
-def handle_incoming_command(cmd):
-    global APP_STATE, SYSTEM_MODE, wizard_step_idx, wizard_target_profile, wizard_bonded
-    with state_lock:
-        logging.info(f"Command received: {cmd[:60]}")
-        # PROFILE SELECTION (Enforces new allowlist & resets viewport)
-        if cmd.startswith("PROFILE:SELECT:"):
-            pid = cmd.split(":")[-1]
-            if pid in config_data.get("profiles", {}):
-                config_data["active_profile"] = pid
-                SYSTEM_MODE = "HIGHWAY"
-                reset_tire_data(); persist_config()
-                logging.info(f"Switched active profile to: {pid}")
+def _require_profile(profile_id):
+    if not isinstance(profile_id, str) or profile_id not in config_data.get("profiles", {}):
+        raise ProtocolError("PROFILE_NOT_FOUND", f"profile not found: {profile_id}")
+    return profile_id
 
-        # PROFILE CREATION
-        elif cmd.startswith("PROFILE:CREATE:"):
-            try:
-                payload = json.loads(cmd[len("PROFILE:CREATE:"):])
-                pid = payload["id"]
-                config_data["profiles"][pid] = payload
-                config_data["active_profile"] = pid
-                reset_tire_data(); persist_config()
-                logging.info(f"Created profile: {pid}")
-            except Exception as e:
-                logging.error(f"PROFILE:CREATE err: {e}")
 
-        # PROFILE DELETION
-        elif cmd.startswith("PROFILE:DELETE:"):
-            pid = cmd.split(":")[-1]
-            if pid in config_data.get("profiles", {}) and len(config_data["profiles"]) > 1:
-                del config_data["profiles"][pid]
-                if config_data["active_profile"] == pid:
-                    config_data["active_profile"] = list(config_data["profiles"].keys())[0]
-                reset_tire_data(); persist_config()
+def _validated_candidate(candidate):
+    try:
+        return validate_config(candidate)
+    except ConfigError as error:
+        raise ProtocolError("INVALID_PAYLOAD", str(error)) from error
 
-        # PROFILE-SCOPED THRESHOLDS UPDATE
-        elif cmd.startswith("PROFILE:THRESHOLDS:"):
-            try:
-                payload = json.loads(cmd[len("PROFILE:THRESHOLDS:"):])
-                pid = payload.get("id", config_data.get("active_profile"))
-                if pid in config_data.get("profiles", {}):
-                    config_data["profiles"][pid]["thresholds"].update(payload.get("thresholds", {}))
-                    persist_config()
-                    logging.info(f"Updated thresholds for {pid}")
-            except Exception as e:
-                logging.error(f"PROFILE:THRESHOLDS err: {e}")
 
-        # PROFILE-SCOPED TIRE ROTATION (Manipulates sensor mapping for target profile)
-        elif cmd.startswith("PROFILE:TIRES:ROTATE:"):
-            try:
-                payload = json.loads(cmd[len("PROFILE:TIRES:ROTATE:"):])
-                pid = payload.get("id", config_data.get("active_profile"))
-                swap_map = payload.get("swap_map", {})
-                if pid in config_data.get("profiles", {}):
-                    prof = config_data["profiles"][pid]
-                    old_sensors = prof.get("sensors", {})
-                    new_sensors = {}
-                    for s_id, old_pos in old_sensors.items():
-                        new_sensors[s_id] = swap_map.get(old_pos, old_pos)
-                    prof["sensors"] = new_sensors
-                    persist_config()
-                    if pid == config_data.get("active_profile"):
-                        reset_tire_data()
-                    logging.info(f"[{pid}] Rotated sensor positions: {new_sensors}")
-            except Exception as e:
-                logging.error(f"PROFILE:TIRES:ROTATE err: {e}")
+def _apply_command(command, payload):
+    global APP_STATE, SYSTEM_MODE, wizard_step_idx, wizard_target_profile, wizard_bonded, config_data
+    if command == "ping":
+        return {"pong": True}, False
 
-        # PROFILE-SCOPED MANUAL SENSOR ID ASSIGN
-        elif cmd.startswith("PROFILE:SENSOR:MANUAL_BIND:"):
-            try:
-                payload = json.loads(cmd[len("PROFILE:SENSOR:MANUAL_BIND:"):])
-                pid = payload.get("id", config_data.get("active_profile"))
-                wheel = payload.get("wheel")
-                sensor_id = payload.get("sensor_id", "").upper().strip()
-                if pid in config_data.get("profiles", {}) and wheel and sensor_id:
-                    prof = config_data["profiles"][pid]
-                    # Remove any existing sensor bound to this wheel or using this ID
-                    prof["sensors"] = {k: v for k, v in prof.get("sensors", {}).items() if v != wheel and k != sensor_id}
-                    prof["sensors"][sensor_id] = wheel
-                    persist_config()
-                    if pid == config_data.get("active_profile"):
-                        reset_tire_data()
-                    logging.info(f"[{pid}] Manually bound sensor {sensor_id} -> {wheel}")
-            except Exception as e:
-                logging.error(f"PROFILE:SENSOR:MANUAL_BIND err: {e}")
+    if command == "profile.select":
+        profile_id = _require_profile(payload.get("id"))
+        config_data["active_profile"] = profile_id
+        SYSTEM_MODE = "HIGHWAY"
+        reset_tire_data()
+        return {"active_profile": profile_id}, True
 
-        # PROFILE-SCOPED PAIRING WIZARD START
-        elif cmd.startswith("PROFILE:WIZARD:START:"):
-            pid = cmd.split(":")[-1]
-            if pid in config_data.get("profiles", {}):
-                wizard_target_profile = pid
-                APP_STATE = "WIZARD"
-                wizard_step_idx = 0
-                wizard_bonded = {}
-                logging.info(f"Starting wizard specifically for profile: {pid}")
+    if command == "profile.create":
+        profile_id = payload.get("id")
+        if not isinstance(profile_id, str) or not profile_id:
+            raise ProtocolError("INVALID_PAYLOAD", "profile.create requires an id")
+        if profile_id in config_data.get("profiles", {}):
+            raise ProtocolError("PROFILE_EXISTS", f"profile already exists: {profile_id}")
+        candidate = copy.deepcopy(config_data)
+        candidate["profiles"][profile_id] = copy.deepcopy(payload)
+        candidate["active_profile"] = profile_id
+        config_data = _validated_candidate(candidate)
+        reset_tire_data()
+        return {"id": profile_id}, True
 
-        elif cmd == "WIZARD:CANCEL":
+    if command == "profile.delete":
+        profile_id = _require_profile(payload.get("id"))
+        profiles = config_data.get("profiles", {})
+        if len(profiles) <= 1:
+            raise ProtocolError("LAST_PROFILE", "cannot delete the last profile")
+        del profiles[profile_id]
+        if config_data.get("active_profile") == profile_id:
+            config_data["active_profile"] = next(iter(profiles))
+        reset_tire_data()
+        return {"id": profile_id}, True
+
+    if command == "profile.thresholds":
+        profile_id = _require_profile(payload.get("id", config_data.get("active_profile")))
+        thresholds = payload.get("thresholds")
+        if not isinstance(thresholds, dict):
+            raise ProtocolError("INVALID_PAYLOAD", "thresholds must be an object")
+        candidate = copy.deepcopy(config_data)
+        candidate["profiles"][profile_id]["thresholds"].update(copy.deepcopy(thresholds))
+        config_data = _validated_candidate(candidate)
+        return {"id": profile_id}, True
+
+    if command == "profile.rotate":
+        profile_id = _require_profile(payload.get("id", config_data.get("active_profile")))
+        swap_map = payload.get("swap_map")
+        if not isinstance(swap_map, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str) for key, value in swap_map.items()
+        ):
+            raise ProtocolError("INVALID_PAYLOAD", "swap_map must map wheel names to wheel names")
+        candidate = copy.deepcopy(config_data)
+        old_sensors = candidate["profiles"][profile_id].get("sensors", {})
+        candidate["profiles"][profile_id]["sensors"] = {
+            sensor_id: swap_map.get(position, position) for sensor_id, position in old_sensors.items()
+        }
+        config_data = _validated_candidate(candidate)
+        if profile_id == config_data.get("active_profile"):
+            reset_tire_data()
+        return {"id": profile_id}, True
+
+    if command == "profile.bind":
+        profile_id = _require_profile(payload.get("id", config_data.get("active_profile")))
+        wheel = payload.get("wheel")
+        sensor_id = payload.get("sensor_id")
+        if not isinstance(wheel, str) or not isinstance(sensor_id, str):
+            raise ProtocolError("INVALID_PAYLOAD", "wheel and sensor_id are required")
+        sensor_id = sensor_id.upper().strip()
+        candidate = copy.deepcopy(config_data)
+        sensors = candidate["profiles"][profile_id].get("sensors", {})
+        candidate["profiles"][profile_id]["sensors"] = {
+            key: value for key, value in sensors.items() if value != wheel and key != sensor_id
+        }
+        candidate["profiles"][profile_id]["sensors"][sensor_id] = wheel
+        config_data = _validated_candidate(candidate)
+        if profile_id == config_data.get("active_profile"):
+            reset_tire_data()
+        return {"id": profile_id, "wheel": wheel, "sensor_id": sensor_id}, True
+
+    if command == "profile.wizard_start":
+        profile_id = _require_profile(payload.get("id"))
+        wizard_target_profile = profile_id
+        APP_STATE = "WIZARD"
+        wizard_step_idx = 0
+        wizard_bonded = {}
+        return {"id": profile_id}, False
+
+    if command == "wizard.cancel":
+        APP_STATE = "MONITOR"
+        return {"state": APP_STATE}, False
+
+    if command == "wizard.simulate":
+        if APP_STATE != "WIZARD" or wizard_target_profile not in config_data.get("profiles", {}):
+            raise ProtocolError("WIZARD_INACTIVE", "pairing wizard is not active")
+        profile = config_data["profiles"][wizard_target_profile]
+        wheels = profile.get("wheels", [])
+        if wizard_step_idx >= len(wheels):
+            raise ProtocolError("WIZARD_COMPLETE", "pairing wizard is already complete")
+        wheel = wheels[wizard_step_idx]
+        while True:
+            simulated_id = f"0{random.randint(10, 99)}D{random.randint(10, 99)}"
+            if simulated_id not in wizard_bonded and simulated_id not in profile.get("sensors", {}):
+                break
+        wizard_bonded[simulated_id] = wheel
+        wizard_step_idx += 1
+        completed = wizard_step_idx >= len(wheels)
+        if completed:
+            profile["sensors"] = dict(wizard_bonded)
+            config_data = _validated_candidate(config_data)
+            if wizard_target_profile == config_data.get("active_profile"):
+                reset_tire_data()
             APP_STATE = "MONITOR"
-            logging.info("Wizard cancelled, returning to monitor")
+        return {
+            "sensor_id": simulated_id,
+            "wheel": wheel,
+            "step": wizard_step_idx,
+            "total_steps": len(wheels),
+            "completed": completed,
+        }, completed
 
-        # SIMULATE PRESSURE STEP IN WIZARD
-        elif cmd == "SIM:DEFLATE_STEP":
-            if APP_STATE == "WIZARD" and wizard_target_profile in config_data.get("profiles", {}):
-                prof = config_data["profiles"][wizard_target_profile]
-                wheels = prof.get("wheels", [])
-                if wizard_step_idx < len(wheels):
-                    w = wheels[wizard_step_idx]
-                    sim_id = f"0{random.randint(10,99)}D{random.randint(10,99)}"
-                    wizard_bonded[sim_id] = w
-                    wizard_step_idx += 1
-                    logging.info(f"[{wizard_target_profile}] Bonded {sim_id} -> {w}. Step: {wizard_step_idx}/{len(wheels)}")
-                    if wizard_step_idx >= len(wheels):
-                        prof["sensors"] = wizard_bonded
-                        persist_config()
-                        if wizard_target_profile == config_data.get("active_profile"):
-                            reset_tire_data()
-                        APP_STATE = "MONITOR"
-                        logging.info(f"Wizard completed for {wizard_target_profile}")
+    if command == "mode.toggle":
+        profile = get_active_profile()
+        new_mode = "HIGHWAY" if SYSTEM_MODE == "OFFROAD" else "OFFROAD"
+        if new_mode == "OFFROAD" and not profile.get("thresholds", {}).get("offroad_enabled", False):
+            raise ProtocolError("OFFROAD_DISABLED", "off-road mode is disabled for this profile")
+        SYSTEM_MODE = new_mode
+        target = (
+            18.0
+            if SYSTEM_MODE == "OFFROAD"
+            else profile.get("thresholds", {}).get("target_psi", 35.0)
+        )
+        for wheel in tires:
+            if wheel != "SP":
+                tires[wheel]["psi"] = target + round(random.uniform(-0.3, 0.3), 1)
+        return {"mode": SYSTEM_MODE}, False
 
-        # SIMULATE HIGHWAY / OFFROAD MODE TOGGLE
-        elif cmd == "SIM:TOGGLE_MODE":
-            SYSTEM_MODE = "OFFROAD" if SYSTEM_MODE == "HIGHWAY" else "HIGHWAY"
-            prof = get_active_profile()
-            tgt = 18.0 if SYSTEM_MODE == "OFFROAD" else prof.get("thresholds", {}).get("target_psi", 35.0)
-            for w in tires:
-                if w != "SP":
-                    tires[w]["psi"] = tgt + round(random.uniform(-0.3, 0.3), 1)
+    raise ProtocolError("UNKNOWN_COMMAND", f"unknown command: {command}")
 
+
+def execute_command(command, payload, command_id=None):
+    global config_data
+    with state_lock:
+        snapshot = copy.deepcopy(config_data)
+        try:
+            result, needs_save = _apply_command(command, payload)
+        except ProtocolError as error:
+            config_data = snapshot
+            response = error_response(command_id, error.code, error.message, config_revision, config_status)
+        except Exception as error:
+            config_data = snapshot
+            logging.exception("Command failed: %s", error)
+            response = error_response(command_id, "INTERNAL", "internal command error", config_revision, config_status)
+        else:
+            if needs_save and not persist_config():
+                config_data = snapshot
+                response = error_response(
+                    command_id,
+                    "SAVE_FAILED",
+                    "configuration could not be saved",
+                    config_revision,
+                    config_status,
+                )
+            else:
+                response = success_response(command_id, result, config_revision, config_status)
     broadcast_telemetry()
+    return response
+
+
+def handle_incoming_command(cmd):
+    """Compatibility entry point for baseline tests; BLE uses the protocol path."""
+    try:
+        command, payload = parse_legacy_command(cmd)
+    except ProtocolError as error:
+        return error_response(None, error.code, error.message, config_revision, config_status)
+    return execute_command(command, payload)
+
+
+def handle_protocol_frame(data, framer):
+    try:
+        lines = framer.feed(data)
+    except ProtocolError as error:
+        send_payload(error_response(None, error.code, error.message, config_revision, config_status), telemetry=False)
+        return
+    for line in lines:
+        try:
+            envelope = decode_command(line)
+        except ProtocolError as error:
+            send_payload(
+                error_response(None, error.code, error.message, config_revision, config_status),
+                telemetry=False,
+            )
+            continue
+        fingerprint = IdempotencyCache.fingerprint(envelope.command, envelope.payload)
+        cached = idempotency_cache.get(envelope.id, fingerprint)
+        if cached == "conflict":
+            response = error_response(
+                envelope.id,
+                "ID_CONFLICT",
+                "command id was already used with a different payload",
+                config_revision,
+                config_status,
+            )
+        elif cached is not None:
+            response = cached
+        else:
+            response = execute_command(envelope.command, envelope.payload, envelope.id)
+            if response.get("ok"):
+                idempotency_cache.put(envelope.id, fingerprint, response)
+        send_payload(response, telemetry=False)
+
+
+def get_notification_sender():
+    global notification_sender
+    if notification_sender is None:
+        if tx_characteristic is None:
+            return None
+        notification_sender = NotificationSender(tx_characteristic.emit_chunk)
+    return notification_sender
+
+
+def send_payload(payload, telemetry):
+    sender = get_notification_sender()
+    if sender is None:
+        return
+    try:
+        sender.enqueue(encode_message(payload), telemetry=telemetry)
+    except (TransportBusy, TypeError, ValueError) as error:
+        logging.error("Notification enqueue failed: %s", error)
+
+
+def enqueue_text(text, telemetry=False):
+    sender = get_notification_sender()
+    if sender is None:
+        return
+    data = (text if text.endswith("\n") else text + "\n").encode("utf-8")
+    try:
+        sender.enqueue(data, telemetry=telemetry)
+    except (TransportBusy, TypeError) as error:
+        logging.error("Notification enqueue failed: %s", error)
 
 def broadcast_telemetry():
     if not tx_characteristic: return
@@ -381,8 +529,7 @@ def broadcast_telemetry():
                 "profiles": p_list,
                 "tires": tires_out
             }
-    msg = json.dumps(payload) + "\n"
-    tx_characteristic.send_notification(msg)
+    send_payload(payload, telemetry=True)
 
 def mock_telemetry_loop():
     while True:

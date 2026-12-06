@@ -21,7 +21,14 @@
       "contract_tests": ["tests/contract/test_*.py"],
       "required_tools": ["python3", "node"],
       "static_checks": ["version_manifest", "metadata_identity", "no_private_key_material"]
+    },
+    "3A": {
+      "name": "BLE transport and protocol",
+      "baseline_tests": ["tests/baseline/test_*.py"],
+      "contract_tests": ["tests/contract/test_*.py"],
+      "required_tools": ["python3", "node"],
+      "static_checks": ["version_manifest", "metadata_identity", "no_private_key_material"]
     }
   },
-  "planned_stages": ["3A", "3B", "4", "5", "6A", "6B", "7A", "7B", "7C"]
+  "planned_stages": ["3B", "4", "5", "6A", "6B", "7A", "7B", "7C"]
 }

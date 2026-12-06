@@ -1,34 +1,32 @@
-# Stage 2 tests
+# Stage 3A tests
 
 ## Automated gate
 
 From the repository root:
 
 ```bash
-python3 tests/run_stage.py --stage 2
+python3 tests/run_stage.py --stage 3A
 ```
 
-Expected result: exit code 0 and `Stage 2: PASS`.
+Expected result: exit code 0 and `Stage 3A: PASS`.
 
-Evidence: `stage/evidence/stage-2-results.json`.
+Evidence: `stage/evidence/stage-3A-results.json`.
 
 ## Coverage
 
-- All Stage 0 and Stage 1 tests.
-- Read-only missing/legacy loads.
-- Malformed, invalid and future-schema preservation.
-- Duplicate JSON keys and non-finite numbers.
-- Sensor-ID normalization and collision detection.
-- Layout, wheel and threshold validation.
-- Previous-generation backup and atomic save round trip.
-- Refusal to overwrite an invalid existing config.
-- Unknown-field preservation and fallback-default isolation.
-- Mount failure and temporary-file cleanup.
+- All earlier baseline and contract tests.
+- Fragmented, coalesced and oversized command frames.
+- Envelope/version/ID/payload validation and duplicate JSON keys.
+- Idempotency, ID conflict, TTL and eviction.
+- Notification ordering, telemetry coalescing, queue limits and writer failure recovery.
+- Profile create/duplicate, threshold validation, rotation validation and manual bind validation.
+- Save-failure rollback.
+- Protocol reassembly, idempotency across repeated frames, and invalid JSON errors.
 
 ## Isolation
 
-No test writes to `/boot`, calls `mount`, or uses a real config path. All config paths and mount controllers are injected.
+No real Bluetooth, D-Bus, network or filesystem config writes. The transport tests use fake writers and the daemon tests patch persistence and broadcasting.
 
 ## Failure handling
 
-Stop. Report the command, exit code and test output. Do not apply Stage 3A.
+Stop. Report the command, exit code and test output. Do not apply Stage 3B.

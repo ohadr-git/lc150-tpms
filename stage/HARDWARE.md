@@ -1,27 +1,16 @@
-# Stage 2 hardware gate
+# Stage 3A hardware gate
 
-Bench Pi only. The write test restores the original config bytes in a `finally` block and records only hashes/statuses.
+Bench Pi only. This stage is daemon-only; the old PWA is not a supported client.
 
-## Read-only check
+## On the Pi
 
-```bash
-python3 tests/hardware/stage2_verify.py
-```
+1. Pull the exact Stage 3A commit.
+2. Run `python3 tests/run_stage.py --stage 3A`.
+3. Restart `lc150-tpms.service`.
+4. Confirm the service stays active and the journal shows no protocol or notification-writer errors.
 
-Expected: `load_status` is `ok` or `legacy`, exit code 0.
+Real BLE pairing, encrypted writes and phone protocol exchange are exercised in Stage 3B. Do not use the old PWA as a Stage 3A client.
 
-## Write/restore check
+## Evidence
 
-```bash
-python3 tests/hardware/stage2_verify.py --exercise-writes
-```
-
-Expected: `passed: true`, a previous generation was created, the saved config reloaded, and `restored_sha256` equals `original_sha256`.
-
-## Additional checks
-
-1. Reboot the Pi and confirm the daemon starts with the original config.
-2. Confirm a `.previous` file, if present, is not served by any web service.
-3. Record Pi OS and filesystem type. Do not copy the config contents into the evidence package.
-
-If the restore fails, stop and recover the original config before continuing.
+Record the commit, test result and service status. Do not record Bluetooth addresses, bonds or packet captures containing device identifiers.
