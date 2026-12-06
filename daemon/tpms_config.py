@@ -1,0 +1,463 @@
+"""Versioned LC150 TPMS configuration, validation and persistence.
+
+Runtime state is never used as a source of defaults. The built-in defaults are
+schema-shaped sample profiles used only when no user configuration exists.
+"""
+
+import copy
+import json
+import os
+import re
+import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+MAX_CONFIG_BYTES = 1024 * 1024
+PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+SENSOR_ID_PATTERN = re.compile(r"^(?:[0-9A-F]{6}|[0-9A-F]{8})$")
+ASSET_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+LAYOUT_WHEELS = {
+    "5W": {"FL", "FR", "RR", "RL", "SP"},
+    "4W": {"FL", "FR", "RR", "RL"},
+    "2W_MOTO": {"FRONT", "REAR"},
+    "2W_TRAILER": {"LEFT", "RIGHT"},
+}
+
+REQUIRED_THRESHOLDS = ("target_psi", "highway_low_psi", "highway_check_psi")
+OPTIONAL_THRESHOLD_DEFAULTS = {
+    "offroad_enabled": False,
+    "offroad_target_psi": 0.0,
+    "offroad_enter_psi": 0.0,
+    "offroad_exit_psi": 0.0,
+    "trail_min_safe_psi": 0.0,
+    "trail_max_delta": 0.0,
+    "temp_warn_c": 75.0,
+}
+NUMERIC_THRESHOLDS = set(REQUIRED_THRESHOLDS) | {
+    "offroad_target_psi",
+    "offroad_enter_psi",
+    "offroad_exit_psi",
+    "trail_min_safe_psi",
+    "trail_max_delta",
+    "temp_warn_c",
+}
+
+BASE_DEFAULT_CONFIG = {
+    "schema_version": SCHEMA_VERSION,
+    "active_profile": "prado_150",
+    "profiles": {
+        "prado_150": {
+            "name": "Land Cruiser 150",
+            "layout": "5W",
+            "asset": "lc150_2015",
+            "wheels": ["FL", "FR", "RR", "RL", "SP"],
+            "sensors": {"04D3C1": "FL", "04D3C2": "FR", "04D3C3": "RR", "04D3C4": "RL", "04D3C5": "SP"},
+            "thresholds": {
+                "target_psi": 35.0,
+                "highway_low_psi": 28.0,
+                "highway_check_psi": 31.0,
+                "offroad_enabled": True,
+                "offroad_target_psi": 18.0,
+                "offroad_enter_psi": 24.0,
+                "offroad_exit_psi": 29.0,
+                "trail_min_safe_psi": 12.0,
+                "trail_max_delta": 5.0,
+                "temp_warn_c": 75.0,
+            },
+        },
+        "subaru_sedan": {
+            "name": "Daily Sedan",
+            "layout": "4W",
+            "asset": "sedan",
+            "wheels": ["FL", "FR", "RR", "RL"],
+            "sensors": {"01A1B1": "FL", "01A1B2": "FR", "01A1B3": "RR", "01A1B4": "RL"},
+            "thresholds": {
+                "target_psi": 33.0,
+                "highway_low_psi": 27.0,
+                "highway_check_psi": 30.0,
+                "offroad_enabled": False,
+                "offroad_target_psi": 0.0,
+                "offroad_enter_psi": 0.0,
+                "offroad_exit_psi": 0.0,
+                "trail_min_safe_psi": 0.0,
+                "trail_max_delta": 0.0,
+                "temp_warn_c": 75.0,
+            },
+        },
+        "moto_dirt": {
+            "name": "KTM 450 Motocross",
+            "layout": "2W_MOTO",
+            "asset": "motocross",
+            "wheels": ["FRONT", "REAR"],
+            "sensors": {"02B2C1": "FRONT", "02B2C2": "REAR"},
+            "thresholds": {
+                "target_psi": 15.0,
+                "highway_low_psi": 11.0,
+                "highway_check_psi": 13.0,
+                "offroad_enabled": False,
+                "offroad_target_psi": 0.0,
+                "offroad_enter_psi": 0.0,
+                "offroad_exit_psi": 0.0,
+                "trail_min_safe_psi": 0.0,
+                "trail_max_delta": 0.0,
+                "temp_warn_c": 75.0,
+            },
+        },
+        "box_trailer": {
+            "name": "Utility Trailer",
+            "layout": "2W_TRAILER",
+            "asset": "trailer",
+            "wheels": ["LEFT", "RIGHT"],
+            "sensors": {"03C3D1": "LEFT", "03C3D2": "RIGHT"},
+            "thresholds": {
+                "target_psi": 50.0,
+                "highway_low_psi": 42.0,
+                "highway_check_psi": 46.0,
+                "offroad_enabled": False,
+                "offroad_target_psi": 0.0,
+                "offroad_enter_psi": 0.0,
+                "offroad_exit_psi": 0.0,
+                "trail_min_safe_psi": 0.0,
+                "trail_max_delta": 0.0,
+                "temp_warn_c": 75.0,
+            },
+        },
+    },
+}
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass
+class LoadResult:
+    status: str
+    config: dict
+    message: str = ""
+    path: str = ""
+
+
+@dataclass
+class SaveResult:
+    path: str
+    previous_path: str = ""
+
+
+def default_config():
+    return copy.deepcopy(BASE_DEFAULT_CONFIG)
+
+
+def default_config_path():
+    override = os.environ.get("TPMS_CONFIG_FILE")
+    if override:
+        return Path(override)
+    boot = Path("/boot/firmware") if Path("/boot/firmware").is_dir() else Path("/boot")
+    return boot / "tpms_config.json"
+
+
+def _reject_constant(value):
+    raise ValueError(f"non-finite JSON number: {value}")
+
+
+def _no_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def decode_config(data):
+    if len(data) > MAX_CONFIG_BYTES:
+        raise ConfigError("configuration exceeds size limit")
+    try:
+        text = data.decode("utf-8")
+        return json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_constant)
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ConfigError(f"invalid JSON: {error}") from error
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_thresholds(thresholds, errors, profile_id):
+    if not isinstance(thresholds, dict):
+        errors.append(f"{profile_id}: thresholds must be an object")
+        return {}
+    merged = dict(OPTIONAL_THRESHOLD_DEFAULTS)
+    merged.update(copy.deepcopy(thresholds))
+    for key in REQUIRED_THRESHOLDS:
+        if key not in thresholds:
+            errors.append(f"{profile_id}: missing threshold {key}")
+    for key in NUMERIC_THRESHOLDS:
+        value = merged.get(key)
+        if not _is_number(value):
+            errors.append(f"{profile_id}: {key} must be a finite number")
+    if errors:
+        return merged
+    if merged["target_psi"] <= 0:
+        errors.append(f"{profile_id}: target_psi must be positive")
+    if not (0 <= merged["highway_low_psi"] <= merged["highway_check_psi"] <= merged["target_psi"]):
+        errors.append(f"{profile_id}: thresholds must satisfy low <= check <= target")
+    if not isinstance(merged["offroad_enabled"], bool):
+        errors.append(f"{profile_id}: offroad_enabled must be boolean")
+    elif merged["offroad_enabled"]:
+        if merged["offroad_target_psi"] <= 0 or merged["trail_min_safe_psi"] <= 0:
+            errors.append(f"{profile_id}: enabled off-road thresholds must be positive")
+        if not (
+            merged["trail_min_safe_psi"]
+            <= merged["offroad_target_psi"]
+            <= merged["offroad_exit_psi"]
+        ):
+            errors.append(f"{profile_id}: off-road thresholds are not ordered")
+        if merged["offroad_enter_psi"] < 0 or merged["trail_max_delta"] < 0:
+            errors.append(f"{profile_id}: off-road limits must be non-negative")
+    return merged
+
+
+def validate_config(raw):
+    """Return a normalized config or raise ConfigError.
+
+    Unknown fields are preserved. Structural vehicle/sensor data is never
+    invented; only documented optional threshold fields receive defaults.
+    """
+    if not isinstance(raw, dict):
+        raise ConfigError("configuration root must be an object")
+    version = raw.get("schema_version", 0)
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise ConfigError("schema_version must be an integer")
+    if version < 0:
+        raise ConfigError("schema_version must not be negative")
+    if version > SCHEMA_VERSION:
+        raise ConfigError(f"unsupported schema_version {version}")
+
+    config = copy.deepcopy(raw)
+    config["schema_version"] = SCHEMA_VERSION
+    errors = []
+
+    profiles = config.get("profiles")
+    if not isinstance(profiles, dict) or not profiles:
+        errors.append("profiles must be a non-empty object")
+        profiles = {}
+    active = config.get("active_profile")
+    if not isinstance(active, str) or active not in profiles:
+        errors.append("active_profile must name an existing profile")
+
+    normalized_profiles = {}
+    for profile_id, profile in profiles.items():
+        if not isinstance(profile_id, str) or not PROFILE_ID_PATTERN.fullmatch(profile_id):
+            errors.append(f"invalid profile id: {profile_id!r}")
+            continue
+        if not isinstance(profile, dict):
+            errors.append(f"{profile_id}: profile must be an object")
+            continue
+        normalized = copy.deepcopy(profile)
+        if not isinstance(profile.get("name"), str) or not profile["name"].strip():
+            errors.append(f"{profile_id}: name must be a non-empty string")
+        layout = profile.get("layout")
+        if layout not in LAYOUT_WHEELS:
+            errors.append(f"{profile_id}: unknown layout {layout!r}")
+            continue
+        asset = profile.get("asset")
+        if not isinstance(asset, str) or not ASSET_PATTERN.fullmatch(asset):
+            errors.append(f"{profile_id}: invalid asset")
+        wheels = profile.get("wheels")
+        if (
+            not isinstance(wheels, list)
+            or any(not isinstance(wheel, str) for wheel in wheels)
+            or len(set(wheels)) != len(wheels)
+            or set(wheels) != LAYOUT_WHEELS[layout]
+        ):
+            errors.append(f"{profile_id}: wheels do not match layout {layout}")
+        sensors = profile.get("sensors")
+        if not isinstance(sensors, dict):
+            errors.append(f"{profile_id}: sensors must be an object")
+            sensors = {}
+        normalized_sensors = {}
+        used_wheels = set()
+        for sensor_id, position in sensors.items():
+            if not isinstance(sensor_id, str):
+                errors.append(f"{profile_id}: sensor id must be a string")
+                continue
+            normalized_id = sensor_id.upper()
+            if not SENSOR_ID_PATTERN.fullmatch(normalized_id):
+                errors.append(f"{profile_id}: invalid sensor id {sensor_id!r}")
+                continue
+            if normalized_id in normalized_sensors:
+                errors.append(f"{profile_id}: duplicate sensor id after case normalization")
+                continue
+            if not isinstance(position, str) or position not in LAYOUT_WHEELS[layout]:
+                errors.append(f"{profile_id}: sensor {sensor_id!r} has invalid wheel {position!r}")
+                continue
+            if position in used_wheels:
+                errors.append(f"{profile_id}: multiple sensors assigned to {position}")
+                continue
+            normalized_sensors[normalized_id] = position
+            used_wheels.add(position)
+        normalized["sensors"] = normalized_sensors
+        normalized["thresholds"] = _validate_thresholds(profile.get("thresholds"), errors, profile_id)
+        normalized_profiles[profile_id] = normalized
+
+    config["profiles"] = normalized_profiles
+    if errors:
+        raise ConfigError("; ".join(errors))
+    return config
+
+
+class NullMountController:
+    @contextmanager
+    def writable(self):
+        yield
+
+
+class BootMountController:
+    def __init__(self, boot_dir):
+        self.boot_dir = str(boot_dir)
+
+    @contextmanager
+    def writable(self):
+        subprocess.run(
+            ["mount", "-o", "remount,rw", self.boot_dir],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            yield
+        finally:
+            subprocess.run(
+                ["mount", "-o", "remount,ro", self.boot_dir],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+
+class ConfigStore:
+    def __init__(self, path=None, mount_controller=None, clock=None):
+        self.path = Path(path) if path is not None else default_config_path()
+        if mount_controller is not None:
+            self.mount = mount_controller
+        elif str(self.path).startswith("/boot/"):
+            self.mount = BootMountController(self.path.parent)
+        else:
+            self.mount = NullMountController()
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def _read_bytes(self):
+        return self.path.read_bytes()
+
+    def _decode_and_validate(self, data):
+        raw = decode_config(data)
+        config = validate_config(raw)
+        return config
+
+    def load(self):
+        if not self.path.exists():
+            return LoadResult("missing", default_config(), "configuration does not exist", str(self.path))
+        try:
+            data = self._read_bytes()
+        except OSError as error:
+            return LoadResult("io_error", default_config(), str(error), str(self.path))
+        try:
+            raw = decode_config(data)
+        except ConfigError as error:
+            return LoadResult("corrupt", default_config(), str(error), str(self.path))
+        version = raw.get("schema_version", 0) if isinstance(raw, dict) else None
+        if isinstance(version, int) and not isinstance(version, bool) and version > SCHEMA_VERSION:
+            return LoadResult(
+                "unsupported_schema",
+                default_config(),
+                f"unsupported schema_version {version}",
+                str(self.path),
+            )
+        try:
+            config = validate_config(raw)
+        except ConfigError as error:
+            return LoadResult("invalid", default_config(), str(error), str(self.path))
+        status = "legacy" if version == 0 else "ok"
+        return LoadResult(status, config, "", str(self.path))
+
+    def _fsync_directory(self):
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        try:
+            descriptor = os.open(self.path.parent, flags)
+        except OSError:
+            return
+        try:
+            os.fsync(descriptor)
+        except OSError:
+            pass
+        finally:
+            os.close(descriptor)
+
+    def _atomic_write(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        if temporary.exists():
+            temporary.unlink()
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+            self._fsync_directory()
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+
+    def _valid_existing_bytes(self):
+        data = self._read_bytes()
+        raw = decode_config(data)
+        if not isinstance(raw, dict):
+            raise ConfigError("existing configuration is not an object")
+        version = raw.get("schema_version", 0)
+        if isinstance(version, int) and not isinstance(version, bool) and version > SCHEMA_VERSION:
+            raise ConfigError(f"existing configuration uses schema_version {version}")
+        validate_config(raw)
+        return data
+
+    def save(self, config):
+        validated = validate_config(config)
+        payload = (json.dumps(validated, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+        previous_path = ""
+        with self.mount.writable():
+            if self.path.exists():
+                try:
+                    previous = self._valid_existing_bytes()
+                except (ConfigError, OSError) as error:
+                    raise ConfigError(f"refusing to overwrite an invalid existing config: {error}") from error
+                previous_target = self.path.with_name(self.path.name + ".previous")
+                self._atomic_write(previous_target, previous)
+                previous_path = str(previous_target)
+            self._atomic_write(self.path, payload)
+        return SaveResult(str(self.path), previous_path)
+
+    def ensure_initialized(self):
+        if self.path.exists():
+            return None
+        return self.save(default_config())
+
+    def preserve_damaged(self, status):
+        if not self.path.is_file():
+            return None
+        label = {
+            "corrupt": "corrupt",
+            "invalid": "invalid",
+            "unsupported_schema": "future",
+            "io_error": "unreadable",
+        }.get(status, "damaged")
+        timestamp = self.clock().strftime("%Y%m%dT%H%M%SZ")
+        destination = self.path.with_name(f"{self.path.name}.{label}-{timestamp}-{os.getpid()}")
+        with self.mount.writable():
+            os.replace(self.path, destination)
+        return destination

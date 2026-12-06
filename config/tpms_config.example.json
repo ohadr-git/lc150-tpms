@@ -1,4 +1,5 @@
 {
+  "schema_version": 1,
   "active_profile": "prado_150",
   "profiles": {
     "prado_150": {
@@ -7,7 +8,7 @@
       "asset": "lc150_2015",
       "wheels": ["FL", "FR", "RR", "RL", "SP"],
       "sensors": {"04d3c1": "FL", "04d3c2": "FR", "04d3c3": "RR", "04d3c4": "RL", "04d3c5": "SP"},
-      "thresholds": {"target_psi": 35.0, "highway_low_psi": 28.0, "highway_check_psi": 31.0, "offroad_enabled": true, "offroad_enter_psi": 24.0, "offroad_exit_psi": 29.0, "trail_min_safe_psi": 12.0, "trail_max_delta": 5.0}
+      "thresholds": {"target_psi": 35.0, "highway_low_psi": 28.0, "highway_check_psi": 31.0, "offroad_enabled": true, "offroad_target_psi": 18.0, "offroad_enter_psi": 24.0, "offroad_exit_psi": 29.0, "trail_min_safe_psi": 12.0, "trail_max_delta": 5.0}
     },
     "subaru_sedan": {
       "name": "Daily Sedan",

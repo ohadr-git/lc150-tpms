@@ -1,34 +1,34 @@
-# Stage 1 tests
+# Stage 2 tests
 
 ## Automated gate
 
 From the repository root:
 
 ```bash
-python3 tests/run_stage.py --stage 1
+python3 tests/run_stage.py --stage 2
 ```
 
-Expected result: exit code 0 and `Stage 1: PASS`.
+Expected result: exit code 0 and `Stage 2: PASS`.
 
-Evidence: `stage/evidence/stage-1-results.json`.
+Evidence: `stage/evidence/stage-2-results.json`.
 
 ## Coverage
 
-- All Stage 0 baseline and contract tests.
-- Rendered unit paths, users and groups.
-- Loopback-only web bind and unprivileged web service.
-- Idempotent rendering.
-- Rejection of whitespace in install paths.
-- `deploy.sh --dry-run` without system changes.
-- TLS migration preserving files outside the web root.
-- Pages artifact private-key rejection.
-- Shell and Python syntax.
-- Removal of legacy static units.
+- All Stage 0 and Stage 1 tests.
+- Read-only missing/legacy loads.
+- Malformed, invalid and future-schema preservation.
+- Duplicate JSON keys and non-finite numbers.
+- Sensor-ID normalization and collision detection.
+- Layout, wheel and threshold validation.
+- Previous-generation backup and atomic save round trip.
+- Refusal to overwrite an invalid existing config.
+- Unknown-field preservation and fallback-default isolation.
+- Mount failure and temporary-file cleanup.
 
 ## Isolation
 
-The automated gate does not call `sudo`, `systemctl`, `mount`, or modify the host. Dry-run and migration tests use temporary directories.
+No test writes to `/boot`, calls `mount`, or uses a real config path. All config paths and mount controllers are injected.
 
 ## Failure handling
 
-Stop. Report the command, exit code and test output. Do not apply Stage 2.
+Stop. Report the command, exit code and test output. Do not apply Stage 3A.
