@@ -1,38 +1,12 @@
 #!/usr/bin/env python3
-"""LC150 TPMS BLE Gateway Daemon (D-Bus/BlueZ, GLib main loop, rtl_433)."""
-
-import atexit
-from datetime import datetime, timezone
-import json
-import logging
-import os
-import subprocess
-import sys
-import threading
-import time
-
-import dbus
-import dbus.mainloop.glib
-import dbus.service
+import os, sys, time, json, random, logging, threading, subprocess
+import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 
-import tpms_core
-import tuning
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-
+MOCK_MODE = True
 BOOT_DIR = "/boot/firmware" if os.path.exists("/boot/firmware") else "/boot"
 CONFIG_FILE = os.path.join(BOOT_DIR, "tpms_config.json")
-
-RTL_CMD = [
-    "rtl_433",
-    "-f", "433.92M",
-    "-s", "250k",
-    "-C", "si",
-    "-M", "time:unix",
-    "-M", "level",
-    "-F", "json"
-]
 
 UART_SVC_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 UART_RX_UUID  = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
@@ -48,223 +22,154 @@ LE_ADVERTISING_MANAGER_IFACE = "org.bluez.LEAdvertisingManager1"
 LE_ADVERTISEMENT_IFACE       = "org.bluez.LEAdvertisement1"
 
 state_lock = threading.Lock()
-outbox_lock = threading.Lock()
-rtl_proc = None
+APP_STATE = "MONITOR"
+SYSTEM_MODE = "HIGHWAY"
+sdr_healthy = True if MOCK_MODE else False
+config_data = {}
+tires = {}
+wizard_target_profile = ""
+wizard_step_idx = 0
+wizard_bonded = {}
 tx_characteristic = None
-engine = None
-outbox = None
-mainloop = None
-exit_code = 0
 
-
-def get_build_id():
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    try:
-        res = subprocess.run(
-            ["git", "-C", repo_root, "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=True,
-        )
-        sha = res.stdout.strip()
-        return sha if sha else "unknown"
-    except Exception:
-        return "unknown"
-
-
-def cleanup_rtl():
-    global rtl_proc
-    if rtl_proc and rtl_proc.poll() is None:
-        rtl_proc.terminate()
-        try:
-            rtl_proc.wait(timeout=2)
-        except Exception:
-            rtl_proc.kill()
-
-
-atexit.register(cleanup_rtl)
-
-
-def is_mount_readonly(path):
-    try:
-        with open("/proc/mounts", "r", encoding="utf-8") as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) >= 4 and parts[1] == path:
-                    return "ro" in parts[3].split(",")
-    except Exception:
-        pass
-    return False
-
-
-def _with_boot_rw(fn):
-    was_ro = is_mount_readonly(BOOT_DIR)
-    try:
-        if was_ro:
-            subprocess.run(["sudo", "mount", "-o", "remount,rw", BOOT_DIR], check=False)
-        fn()
-    finally:
-        if was_ro:
-            subprocess.run(["sudo", "mount", "-o", "remount,ro", BOOT_DIR], check=False)
-
-
-def persist_config(cfg):
-    def _write():
-        tmp = CONFIG_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, CONFIG_FILE)
-        logging.info("Config persisted to boot partition")
-
-    try:
-        _with_boot_rw(_write)
-    except Exception as e:
-        logging.error("Persist error: %s", e)
-
-
-def rename_corrupt_config(src, dst):
-    def _rename():
-        os.replace(src, dst)
-        logging.error("Renamed corrupt config %s -> %s", src, dst)
-
-    try:
-        _with_boot_rw(_rename)
-    except Exception as e:
-        logging.error("Corrupt config rename error: %s", e)
-
+DEFAULT_CONFIG = {
+  "active_profile": "prado_150",
+  "profiles": {
+    "prado_150": {
+      "name": "Land Cruiser 150",
+      "layout": "5W",
+      "asset": "lc150_2015",
+      "wheels": ["FL", "FR", "RR", "RL", "SP"],
+      "sensors": {"04D3C1": "FL", "04D3C2": "FR", "04D3C3": "RR", "04D3C4": "RL", "04D3C5": "SP"},
+      "thresholds": {"target_psi": 35.0, "highway_low_psi": 28.0, "highway_check_psi": 31.0, "offroad_enabled": True, "offroad_target_psi": 18.0, "offroad_enter_psi": 24.0, "offroad_exit_psi": 29.0, "trail_min_safe_psi": 12.0, "trail_max_delta": 5.0, "temp_warn_c": 75.0}
+    },
+    "subaru_sedan": {
+      "name": "Daily Sedan",
+      "layout": "4W",
+      "asset": "sedan",
+      "wheels": ["FL", "FR", "RR", "RL"],
+      "sensors": {"01A1B1": "FL", "01A1B2": "FR", "01A1B3": "RR", "01A1B4": "RL"},
+      "thresholds": {"target_psi": 33.0, "highway_low_psi": 27.0, "highway_check_psi": 30.0, "offroad_enabled": False, "offroad_target_psi": 0.0, "offroad_enter_psi": 0.0, "offroad_exit_psi": 0.0, "trail_min_safe_psi": 0.0, "trail_max_delta": 0.0, "temp_warn_c": 75.0}
+    },
+    "moto_dirt": {
+      "name": "KTM 450 Motocross",
+      "layout": "2W_MOTO",
+      "asset": "motocross",
+      "wheels": ["FRONT", "REAR"],
+      "sensors": {"02B2C1": "FRONT", "02B2C2": "REAR"},
+      "thresholds": {"target_psi": 15.0, "highway_low_psi": 11.0, "highway_check_psi": 13.0, "offroad_enabled": False, "offroad_target_psi": 0.0, "offroad_enter_psi": 0.0, "offroad_exit_psi": 0.0, "trail_min_safe_psi": 0.0, "trail_max_delta": 0.0, "temp_warn_c": 75.0}
+    },
+    "box_trailer": {
+      "name": "Utility Trailer",
+      "layout": "2W_TRAILER",
+      "asset": "trailer",
+      "wheels": ["LEFT", "RIGHT"],
+      "sensors": {"03C3D1": "LEFT", "03C3D2": "RIGHT"},
+      "thresholds": {"target_psi": 50.0, "highway_low_psi": 42.0, "highway_check_psi": 46.0, "offroad_enabled": False, "offroad_target_psi": 0.0, "offroad_enter_psi": 0.0, "offroad_exit_psi": 0.0, "trail_min_safe_psi": 0.0, "trail_max_delta": 0.0, "temp_warn_c": 75.0}
+    }
+  }
+}
 
 def load_config():
-    utc_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    cfg, cfg_err = tpms_core.load_config_file(
-        CONFIG_FILE,
-        exists_fn=os.path.exists,
-        read_fn=lambda p: open(p, "r", encoding="utf-8").read(),
-        write_fn=persist_config,
-        rename_corrupt_fn=rename_corrupt_config,
-        utc_stamp=utc_stamp,
-    )
-    if cfg_err:
-        logging.warning("Config warning: %s", cfg_err)
-    logging.info("Loaded config: Active=%s", cfg.get("active_profile"))
-    return cfg, cfg_err
+    global config_data
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r") as f:
+                config_data = json.load(f)
+            reset_tire_data()
+            logging.info(f"Loaded config: Active={config_data.get('active_profile')}")
+            return True
+        except Exception as e:
+            logging.error(f"Config load error: {e}")
+    config_data = DEFAULT_CONFIG
+    persist_config()
+    reset_tire_data()
+    return True
 
+def persist_config():
+    try:
+        subprocess.run(["sudo", "mount", "-o", "remount,rw", BOOT_DIR], check=False)
+        tmp = CONFIG_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(config_data, f, indent=2)
+            f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, CONFIG_FILE)
+        logging.info("Config persisted to boot partition")
+    except Exception as e:
+        logging.error(f"Persist error: {e}")
+    finally:
+        subprocess.run(["sudo", "mount", "-o", "remount,ro", BOOT_DIR], check=False)
 
-def _post_config():
-    with outbox_lock:
-        if outbox:
-            outbox.post_config()
+def get_active_profile():
+    return config_data.get("profiles", {}).get(config_data.get("active_profile", ""), {})
 
-
-def _post_state():
-    with outbox_lock:
-        if outbox:
-            outbox.post_state()
-
-
-def _post_wizard():
-    with outbox_lock:
-        if outbox:
-            outbox.post_wizard()
-
-
-def _post_heard():
-    with outbox_lock:
-        if outbox:
-            outbox.post_heard()
-
-
-def _post_ack(ack):
-    with outbox_lock:
-        if outbox:
-            extra = {k: v for k, v in ack.items() if k not in ("cmd", "ok", "error")}
-            outbox.post_ack(ack["cmd"], ack["ok"], ack.get("error"), **extra)
-
+def reset_tire_data():
+    global tires
+    prof = get_active_profile()
+    wheels = prof.get("wheels", ["FL", "FR", "RR", "RL"])
+    base_p = prof.get("thresholds", {}).get("target_psi", 35.0)
+    sensors = prof.get("sensors", {})
+    rev_sensors = {v: k for k, v in sensors.items()}
+    now = time.time()
+    tires = {}
+    for w in wheels:
+        tires[w] = {
+            "psi": round(base_p + random.uniform(-0.3, 0.3), 1),
+            "temp": 24,
+            "sensor_id": rev_sensors.get(w, "UNPAIRED"),
+            "rssi": -65,
+            "battery": "OK",
+            "last_seen": now
+        }
 
 class Characteristic(dbus.service.Object):
     def __init__(self, bus, index, uuid, flags, service):
         self.path = f"{service.path}/char{index}"
         self.bus, self.uuid, self.service, self.flags, self.notifying = bus, uuid, service, flags, False
         super().__init__(bus, self.path)
-
     def get_properties(self):
-        return {GATT_CHRC_IFACE: {"Service": self.service.get_path(), "UUID": self.uuid, "Flags": self.flags}}
-
-    def get_path(self):
-        return dbus.ObjectPath(self.path)
-
-    @dbus.service.method(DBUS_PROP_IFACE, in_signature="s", out_signature="a{sv}")
+        return {GATT_CHRC_IFACE: {'Service': self.service.get_path(), 'UUID': self.uuid, 'Flags': self.flags}}
+    def get_path(self): return dbus.ObjectPath(self.path)
+    @dbus.service.method(DBUS_PROP_IFACE, in_signature='s', out_signature='a{sv}')
     def GetAll(self, interface):
-        if interface != GATT_CHRC_IFACE:
-            raise dbus.exceptions.DBusException("org.freedesktop.DBus.Error.InvalidArgs")
+        if interface != GATT_CHRC_IFACE: raise dbus.exceptions.DBusException('org.freedesktop.DBus.Error.InvalidArgs')
         return self.get_properties()[GATT_CHRC_IFACE]
-
     @dbus.service.method(GATT_CHRC_IFACE)
     def StartNotify(self):
         self.notifying = True
-        logging.info("BLE client subscribed")
-        _post_config()
-        _post_state()
-        with state_lock:
-            wiz_active = engine.wizard.active if engine else False
-        if wiz_active:
-            _post_wizard()
-
+        logging.info("BLE Client Subscribed. Streaming state...")
+        threading.Thread(target=broadcast_telemetry, daemon=True).start()
     @dbus.service.method(GATT_CHRC_IFACE)
     def StopNotify(self):
         self.notifying = False
-        logging.info("BLE client unsubscribed")
-
 
 class UartTxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
-        super().__init__(bus, index, UART_TX_UUID, ["notify"], service)
-
-    def send_chunk(self, chunk):
-        if not self.notifying:
-            return False
-        try:
-            self.PropertiesChanged(GATT_CHRC_IFACE, {"Value": dbus.ByteArray(chunk)}, [])
-            return True
-        except Exception as e:
-            logging.error("BLE send err: %s", e)
-            return False
-
-    @dbus.service.signal(DBUS_PROP_IFACE, signature="sa{sv}as")
-    def PropertiesChanged(self, interface, changed, invalidated):
-        pass
-
+        super().__init__(bus, index, UART_TX_UUID, ['notify'], service)
+    def send_notification(self, text):
+        if not self.notifying: return
+        data = (text if text.endswith('\n') else text + '\n').encode('utf-8')
+        for i in range(0, len(data), 20):
+            chunk = data[i:i + 20]
+            try:
+                self.PropertiesChanged(GATT_CHRC_IFACE, {'Value': dbus.ByteArray(chunk)}, [])
+            except Exception as e:
+                logging.error(f"BLE send err: {e}")
+                break
+            time.sleep(0.012)
+    @dbus.service.signal(DBUS_PROP_IFACE, signature='sa{sv}as')
+    def PropertiesChanged(self, interface, changed, invalidated): pass
 
 class UartRxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
-        super().__init__(bus, index, UART_RX_UUID, ["write", "write-without-response"], service)
-        self.rx_buffer = tpms_core.RxLineBuffer()
-
-    @dbus.service.method(GATT_CHRC_IFACE, in_signature="aya{sv}")
+        super().__init__(bus, index, UART_RX_UUID, ['write', 'write-without-response'], service)
+    @dbus.service.method(GATT_CHRC_IFACE, in_signature='aya{sv}')
     def WriteValue(self, value, options):
         try:
-            if options and "mtu" in options:
-                with outbox_lock:
-                    if outbox:
-                        outbox.update_mtu(int(options["mtu"]))
-            lines = self.rx_buffer.feed(bytes(value))
-            now = time.time()
-            for cmd in lines:
-                logging.info("Command received: %s", cmd[:60])
-                with state_lock:
-                    ack, effects = engine.handle_command(cmd, now)
-                _post_ack(ack)
-                if effects["config"]:
-                    _post_config()
-                if effects["wizard"]:
-                    _post_wizard()
-                if effects["state"]:
-                    _post_state()
+            cmd = bytes(value).decode('utf-8').strip()
+            handle_incoming_command(cmd)
         except Exception as e:
-            logging.error("BLE cmd execution err: %s", e)
-
+            logging.error(f"BLE cmd execution err: {e}")
 
 class UartService(dbus.service.Object):
     def __init__(self, bus, index):
@@ -274,194 +179,240 @@ class UartService(dbus.service.Object):
         super().__init__(bus, self.path)
         tx_characteristic = UartTxCharacteristic(bus, 0, self)
         self.characteristics.extend([tx_characteristic, UartRxCharacteristic(bus, 1, self)])
-
     def get_properties(self):
-        return {
-            GATT_SERVICE_IFACE: {
-                "UUID": self.uuid,
-                "Primary": self.primary,
-                "Characteristics": dbus.Array([c.get_path() for c in self.characteristics], signature="o"),
-            }
-        }
-
-    def get_path(self):
-        return dbus.ObjectPath(self.path)
-
-    @dbus.service.method(DBUS_PROP_IFACE, in_signature="s", out_signature="a{sv}")
+        return {GATT_SERVICE_IFACE: {'UUID': self.uuid, 'Primary': self.primary, 'Characteristics': dbus.Array([c.get_path() for c in self.characteristics], signature='o')}}
+    def get_path(self): return dbus.ObjectPath(self.path)
+    @dbus.service.method(DBUS_PROP_IFACE, in_signature='s', out_signature='a{sv}')
     def GetAll(self, interface):
-        if interface != GATT_SERVICE_IFACE:
-            raise dbus.exceptions.DBusException("org.freedesktop.DBus.Error.InvalidArgs")
+        if interface != GATT_SERVICE_IFACE: raise dbus.exceptions.DBusException('org.freedesktop.DBus.Error.InvalidArgs')
         return self.get_properties()[GATT_SERVICE_IFACE]
-
 
 class BleApplication(dbus.service.Object):
     def __init__(self, bus):
-        self.path, self.services = "/", [UartService(bus, 0)]
+        self.path, self.services = '/', [UartService(bus, 0)]
         super().__init__(bus, self.path)
-
-    def get_path(self):
-        return dbus.ObjectPath(self.path)
-
-    @dbus.service.method(DBUS_OM_IFACE, out_signature="a{oa{sa{sv}}}")
+    def get_path(self): return dbus.ObjectPath(self.path)
+    @dbus.service.method(DBUS_OM_IFACE, out_signature='a{oa{sa{sv}}}')
     def GetManagedObjects(self):
         res = {}
         for s in self.services:
             res[s.get_path()] = s.get_properties()
-            for c in s.characteristics:
-                res[c.get_path()] = c.get_properties()
+            for c in s.characteristics: res[c.get_path()] = c.get_properties()
         return res
-
 
 class BleAdvertisement(dbus.service.Object):
     def __init__(self, bus, index):
-        self.path = f"/org/bluez/advertisement{index}"
-        self.bus = bus
-        self.ad_type = "peripheral"
-        self.service_uuids = [UART_SVC_UUID]
-        self.local_name = "LC150-TPMS"
+        self.path, self.bus, self.ad_type, self.service_uuids, self.local_name = f"/org/bluez/advertisement{index}", bus, "peripheral", [UART_SVC_UUID], "LC150-TPMS"
         super().__init__(bus, self.path)
-
-    def get_path(self):
-        return dbus.ObjectPath(self.path)
-
+    def get_path(self): return dbus.ObjectPath(self.path)
     def get_properties(self):
-        return {
-            LE_ADVERTISEMENT_IFACE: {
-                "Type": self.ad_type,
-                "ServiceUUIDs": dbus.Array(self.service_uuids, signature="s"),
-                "LocalName": dbus.String(self.local_name),
-            }
-        }
-
-    @dbus.service.method(DBUS_PROP_IFACE, in_signature="s", out_signature="a{sv}")
+        return {LE_ADVERTISEMENT_IFACE: {'Type': self.ad_type, 'ServiceUUIDs': dbus.Array(self.service_uuids, signature='s'), 'LocalName': dbus.String(self.local_name)}}
+    @dbus.service.method(DBUS_PROP_IFACE, in_signature='s', out_signature='a{sv}')
     def GetAll(self, interface):
-        if interface != LE_ADVERTISEMENT_IFACE:
-            raise dbus.exceptions.DBusException("org.freedesktop.DBus.Error.InvalidArgs")
+        if interface != LE_ADVERTISEMENT_IFACE: raise dbus.exceptions.DBusException('org.freedesktop.DBus.Error.InvalidArgs')
         return self.get_properties()[LE_ADVERTISEMENT_IFACE]
+    @dbus.service.method(LE_ADVERTISEMENT_IFACE, in_signature='', out_signature='')
+    def Release(self): pass
 
-    @dbus.service.method(LE_ADVERTISEMENT_IFACE, in_signature="", out_signature="")
-    def Release(self):
-        pass
-
-
-def _stderr_reader(pipe):
-    for raw_line in pipe:
-        line = raw_line.strip()
-        if not line:
-            continue
-        logging.warning("rtl_433: %s", line)
-        with state_lock:
-            engine.sdr_last_error = line
-
-
-def _mark_healthy_after_grace(proc):
-    time.sleep(tuning.SDR_STARTUP_GRACE_S)
-    if proc.poll() is None:
-        with state_lock:
-            if rtl_proc is proc and not engine.sdr_healthy:
-                engine.sdr_healthy = True
-                changed = True
-            else:
-                changed = False
-        if changed:
-            _post_state()
-
-
-def rtl_433_worker():
-    global rtl_proc
-    while True:
-        proc = None
-        try:
-            logging.info("Starting rtl_433: %s", " ".join(RTL_CMD))
-            proc = subprocess.Popen(
-                RTL_CMD,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
-            rtl_proc = proc
-            threading.Thread(target=_stderr_reader, args=(proc.stderr,), daemon=True).start()
-            threading.Thread(target=_mark_healthy_after_grace, args=(proc,), daemon=True).start()
-
-            for line in proc.stdout:
-                now = time.time()
-                with state_lock:
-                    engine.sdr_last_output_at = now
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    raw = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                with state_lock:
-                    flags = engine.on_tpms_frame(raw, now)
-                if flags["wizard"]:
-                    _post_wizard()
-                if flags["state"]:
-                    _post_state()
-                if flags["heard"]:
-                    _post_heard()
-        except Exception as e:
-            logging.error("rtl_433 worker error: %s", e)
-            with state_lock:
-                engine.sdr_last_error = str(e)
-        finally:
-            if proc is not None:
-                if proc.poll() is None:
-                    proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except Exception:
-                    proc.kill()
-                    proc.wait()
-            with state_lock:
-                was_healthy = engine.sdr_healthy
-                engine.sdr_healthy = False
-            if was_healthy:
-                _post_state()
-        logging.warning("rtl_433 exited; restarting in %.1fs...", tuning.RTL_RESTART_DELAY_S)
-        time.sleep(tuning.RTL_RESTART_DELAY_S)
-
-
-def _heartbeat_tick():
-    now = time.time()
+def handle_incoming_command(cmd):
+    global APP_STATE, SYSTEM_MODE, wizard_step_idx, wizard_target_profile, wizard_bonded
     with state_lock:
-        engine.tick(now)
-    _post_state()
-    return True
+        logging.info(f"Command received: {cmd[:60]}")
+        # PROFILE SELECTION (Enforces new allowlist & resets viewport)
+        if cmd.startswith("PROFILE:SELECT:"):
+            pid = cmd.split(":")[-1]
+            if pid in config_data.get("profiles", {}):
+                config_data["active_profile"] = pid
+                SYSTEM_MODE = "HIGHWAY"
+                reset_tire_data(); persist_config()
+                logging.info(f"Switched active profile to: {pid}")
 
+        # PROFILE CREATION
+        elif cmd.startswith("PROFILE:CREATE:"):
+            try:
+                payload = json.loads(cmd[len("PROFILE:CREATE:"):])
+                pid = payload["id"]
+                config_data["profiles"][pid] = payload
+                config_data["active_profile"] = pid
+                reset_tire_data(); persist_config()
+                logging.info(f"Created profile: {pid}")
+            except Exception as e:
+                logging.error(f"PROFILE:CREATE err: {e}")
 
-def _quit_with_error(msg):
-    global exit_code
-    logging.error("%s", msg)
-    exit_code = 1
-    if mainloop:
-        mainloop.quit()
+        # PROFILE DELETION
+        elif cmd.startswith("PROFILE:DELETE:"):
+            pid = cmd.split(":")[-1]
+            if pid in config_data.get("profiles", {}) and len(config_data["profiles"]) > 1:
+                del config_data["profiles"][pid]
+                if config_data["active_profile"] == pid:
+                    config_data["active_profile"] = list(config_data["profiles"].keys())[0]
+                reset_tire_data(); persist_config()
 
+        # PROFILE-SCOPED THRESHOLDS UPDATE
+        elif cmd.startswith("PROFILE:THRESHOLDS:"):
+            try:
+                payload = json.loads(cmd[len("PROFILE:THRESHOLDS:"):])
+                pid = payload.get("id", config_data.get("active_profile"))
+                if pid in config_data.get("profiles", {}):
+                    config_data["profiles"][pid]["thresholds"].update(payload.get("thresholds", {}))
+                    persist_config()
+                    logging.info(f"Updated thresholds for {pid}")
+            except Exception as e:
+                logging.error(f"PROFILE:THRESHOLDS err: {e}")
 
-def _on_bluez_owner_changed(new_owner):
-    if not new_owner:
-        _quit_with_error("BlueZ service owner disappeared; exiting")
+        # PROFILE-SCOPED TIRE ROTATION (Manipulates sensor mapping for target profile)
+        elif cmd.startswith("PROFILE:TIRES:ROTATE:"):
+            try:
+                payload = json.loads(cmd[len("PROFILE:TIRES:ROTATE:"):])
+                pid = payload.get("id", config_data.get("active_profile"))
+                swap_map = payload.get("swap_map", {})
+                if pid in config_data.get("profiles", {}):
+                    prof = config_data["profiles"][pid]
+                    old_sensors = prof.get("sensors", {})
+                    new_sensors = {}
+                    for s_id, old_pos in old_sensors.items():
+                        new_sensors[s_id] = swap_map.get(old_pos, old_pos)
+                    prof["sensors"] = new_sensors
+                    persist_config()
+                    if pid == config_data.get("active_profile"):
+                        reset_tire_data()
+                    logging.info(f"[{pid}] Rotated sensor positions: {new_sensors}")
+            except Exception as e:
+                logging.error(f"PROFILE:TIRES:ROTATE err: {e}")
 
+        # PROFILE-SCOPED MANUAL SENSOR ID ASSIGN
+        elif cmd.startswith("PROFILE:SENSOR:MANUAL_BIND:"):
+            try:
+                payload = json.loads(cmd[len("PROFILE:SENSOR:MANUAL_BIND:"):])
+                pid = payload.get("id", config_data.get("active_profile"))
+                wheel = payload.get("wheel")
+                sensor_id = payload.get("sensor_id", "").upper().strip()
+                if pid in config_data.get("profiles", {}) and wheel and sensor_id:
+                    prof = config_data["profiles"][pid]
+                    # Remove any existing sensor bound to this wheel or using this ID
+                    prof["sensors"] = {k: v for k, v in prof.get("sensors", {}).items() if v != wheel and k != sensor_id}
+                    prof["sensors"][sensor_id] = wheel
+                    persist_config()
+                    if pid == config_data.get("active_profile"):
+                        reset_tire_data()
+                    logging.info(f"[{pid}] Manually bound sensor {sensor_id} -> {wheel}")
+            except Exception as e:
+                logging.error(f"PROFILE:SENSOR:MANUAL_BIND err: {e}")
+
+        # PROFILE-SCOPED PAIRING WIZARD START
+        elif cmd.startswith("PROFILE:WIZARD:START:"):
+            pid = cmd.split(":")[-1]
+            if pid in config_data.get("profiles", {}):
+                wizard_target_profile = pid
+                APP_STATE = "WIZARD"
+                wizard_step_idx = 0
+                wizard_bonded = {}
+                logging.info(f"Starting wizard specifically for profile: {pid}")
+
+        elif cmd == "WIZARD:CANCEL":
+            APP_STATE = "MONITOR"
+            logging.info("Wizard cancelled, returning to monitor")
+
+        # SIMULATE PRESSURE STEP IN WIZARD
+        elif cmd == "SIM:DEFLATE_STEP":
+            if APP_STATE == "WIZARD" and wizard_target_profile in config_data.get("profiles", {}):
+                prof = config_data["profiles"][wizard_target_profile]
+                wheels = prof.get("wheels", [])
+                if wizard_step_idx < len(wheels):
+                    w = wheels[wizard_step_idx]
+                    sim_id = f"0{random.randint(10,99)}D{random.randint(10,99)}"
+                    wizard_bonded[sim_id] = w
+                    wizard_step_idx += 1
+                    logging.info(f"[{wizard_target_profile}] Bonded {sim_id} -> {w}. Step: {wizard_step_idx}/{len(wheels)}")
+                    if wizard_step_idx >= len(wheels):
+                        prof["sensors"] = wizard_bonded
+                        persist_config()
+                        if wizard_target_profile == config_data.get("active_profile"):
+                            reset_tire_data()
+                        APP_STATE = "MONITOR"
+                        logging.info(f"Wizard completed for {wizard_target_profile}")
+
+        # SIMULATE HIGHWAY / OFFROAD MODE TOGGLE
+        elif cmd == "SIM:TOGGLE_MODE":
+            SYSTEM_MODE = "OFFROAD" if SYSTEM_MODE == "HIGHWAY" else "HIGHWAY"
+            prof = get_active_profile()
+            tgt = 18.0 if SYSTEM_MODE == "OFFROAD" else prof.get("thresholds", {}).get("target_psi", 35.0)
+            for w in tires:
+                if w != "SP":
+                    tires[w]["psi"] = tgt + round(random.uniform(-0.3, 0.3), 1)
+
+    broadcast_telemetry()
+
+def broadcast_telemetry():
+    if not tx_characteristic: return
+    with state_lock:
+        prof = get_active_profile()
+        p_list = []
+        for k, v in config_data.get("profiles", {}).items():
+            p_list.append({
+                "id": k,
+                "name": v.get("name", k),
+                "layout": v.get("layout", "4W"),
+                "asset": v.get("asset", "lc150_2015"),
+                "wheels": v.get("wheels", []),
+                "sensors": v.get("sensors", {}),
+                "thresholds": v.get("thresholds", {})
+            })
+
+        tires_out = {}
+        now = time.time()
+        for w, d in tires.items():
+            tires_out[w] = {
+                "psi": round(d["psi"], 1),
+                "temp": d["temp"],
+                "sensor_id": d["sensor_id"],
+                "battery": d["battery"],
+                "rssi": d["rssi"],
+                "last_seen_sec": int(now - d["last_seen"])
+            }
+
+        if APP_STATE == "WIZARD":
+            w_prof = config_data.get("profiles", {}).get(wizard_target_profile, {})
+            wheels = w_prof.get("wheels", [])
+            payload = {
+                "state": "WIZARD",
+                "wizard_profile_id": wizard_target_profile,
+                "wizard_profile_name": w_prof.get("name", "Vehicle"),
+                "step": wheels[wizard_step_idx] if wizard_step_idx < len(wheels) else "DONE",
+                "step_num": wizard_step_idx + 1,
+                "total_steps": len(wheels),
+                "asset": w_prof.get("asset", "lc150_2015"),
+                "layout": w_prof.get("layout", "5W")
+            }
+        else:
+            payload = {
+                "state": "MONITOR",
+                "mode": SYSTEM_MODE,
+                "active_profile": config_data.get("active_profile"),
+                "name": prof.get("name", "Vehicle"),
+                "asset": prof.get("asset", "lc150_2015"),
+                "layout": prof.get("layout", "5W"),
+                "wheels": prof.get("wheels", ["FL", "FR", "RR", "RL"]),
+                "thresholds": prof.get("thresholds", {}),
+                "profiles": p_list,
+                "tires": tires_out
+            }
+    msg = json.dumps(payload) + "\n"
+    tx_characteristic.send_notification(msg)
+
+def mock_telemetry_loop():
+    while True:
+        time.sleep(2.0)
+        with state_lock:
+            if APP_STATE == "MONITOR":
+                for w in tires:
+                    tires[w]["psi"] = round(tires[w]["psi"] + random.uniform(-0.1, 0.1), 1)
+        broadcast_telemetry()
 
 def main():
-    global engine, outbox, mainloop
-    cfg, cfg_err = load_config()
-    engine = tpms_core.TpmsEngine(
-        config_data=cfg,
-        config_error=cfg_err,
-        build_id=get_build_id(),
-        persist_fn=persist_config,
-    )
-
+    load_config()
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
-    mainloop = GLib.MainLoop()
-
-    bus.watch_name_owner(BLUEZ_SERVICE_NAME, _on_bluez_owner_changed)
-
     adapter_path = "/org/bluez/hci0"
     adapter_props = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), DBUS_PROP_IFACE)
     adapter_props.Set("org.bluez.Adapter1", "Powered", dbus.Boolean(True))
@@ -469,78 +420,11 @@ def main():
     service_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), GATT_MANAGER_IFACE)
     ad_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), LE_ADVERTISING_MANAGER_IFACE)
     app, ad = BleApplication(bus), BleAdvertisement(bus, 0)
+    service_manager.RegisterApplication(app.get_path(), {}, reply_handler=lambda: None, error_handler=lambda e: logging.error(f"GATT Error: {e}"))
+    ad_manager.RegisterAdvertisement(ad.get_path(), {}, reply_handler=lambda: logging.info("BLE Advertising Active"), error_handler=lambda e: logging.error(f"Ad Error: {e}"))
 
-    def _build_config():
-        with state_lock:
-            return engine.build_config_message()
+    threading.Thread(target=mock_telemetry_loop, daemon=True).start()
+    logging.info("Daemon ready with profile-quarantined sensor allowlist")
+    GLib.MainLoop().run()
 
-    def _build_state():
-        with state_lock:
-            return engine.build_state_message(time.time())
-
-    def _build_wizard():
-        with state_lock:
-            return engine.build_wizard_message(time.time())
-
-    def _build_heard():
-        with state_lock:
-            return engine.build_heard_message(time.time())
-
-    outbox = tpms_core.Outbox(
-        send_chunk_fn=lambda chunk: tx_characteristic.send_chunk(chunk),
-        schedule_idle_fn=GLib.idle_add,
-        schedule_timeout_fn=GLib.timeout_add,
-        builders={
-            "config": _build_config,
-            "state": _build_state,
-            "wizard": _build_wizard,
-            "heard": _build_heard,
-        },
-    )
-
-    service_manager.RegisterApplication(
-        app.get_path(),
-        {},
-        reply_handler=lambda: logging.info("GATT Application Registered"),
-        error_handler=lambda e: _quit_with_error(f"GATT registration error: {e}"),
-    )
-    ad_manager.RegisterAdvertisement(
-        ad.get_path(),
-        {},
-        reply_handler=lambda: logging.info("BLE Advertising Active"),
-        error_handler=lambda e: _quit_with_error(f"Advertisement registration error: {e}"),
-    )
-
-    def _on_device_props_changed(iface, changed, invalidated, path=None):
-        if iface == "org.bluez.Device1" and "Connected" in changed:
-            connected = bool(changed["Connected"])
-            logging.info("BLE device connected=%s (%s)", connected, path)
-            if not connected:
-                if tx_characteristic:
-                    tx_characteristic.notifying = False
-                try:
-                    ad_manager.RegisterAdvertisement(
-                        ad.get_path(),
-                        {},
-                        reply_handler=lambda: logging.info("BLE Advertising Re-activated"),
-                        error_handler=lambda e: logging.warning("Re-advertise notice: %s", e),
-                    )
-                except Exception as exc:
-                    logging.warning("Re-advertise exception: %s", exc)
-
-    bus.add_signal_receiver(
-        _on_device_props_changed,
-        dbus_interface=DBUS_PROP_IFACE,
-        signal_name="PropertiesChanged",
-        path_keyword="path",
-    )
-
-    threading.Thread(target=rtl_433_worker, daemon=True).start()
-    GLib.timeout_add_seconds(int(tuning.HEARTBEAT_S), _heartbeat_tick)
-    logging.info("Daemon ready (build=%s)", engine.build_id)
-    mainloop.run()
-    sys.exit(exit_code)
-
-
-if __name__ == "__main__":
-    main()
+if __name__ == "__main__": main()

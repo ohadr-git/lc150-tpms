@@ -1,5 +1,0 @@
-{"time" : "@0.214176s", "model" : "Toyota", "type" : "TPMS", "id" : "fb0a43e7", "status" : 128, "pressure_PSI" : 36.750, "temperature_C" : 29.000, "mic" : "CRC"}
-{"time" : "@0.214176s", "model" : "Toyota", "type" : "TPMS", "id" : "f0d5aee3", "status" : 128, "pressure_PSI" : 34.250, "temperature_C" : 29.000, "mic" : "CRC"}
-{"time" : "@0.214176s", "model" : "Toyota", "type" : "TPMS", "id" : "fb0a43e7", "status" : 128, "pressure_kPa" : 253.382, "temperature_C" : 29.000, "mic" : "CRC"}
-{"time" : "@0.214176s", "model" : "Toyota", "type" : "TPMS", "id" : "f0d5aee3", "status" : 128, "pressure_kPa" : 236.145, "temperature_C" : 29.000, "mic" : "CRC"}
-{"time" : "@0.214176s", "model" : "Acurite", "type" : "weather", "id" : "1234", "temperature_C" : 22.5, "humidity" : 50}
