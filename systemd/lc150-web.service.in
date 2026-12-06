@@ -1,0 +1,21 @@
+[Unit]
+Description=LC150 TPMS Local Diagnostic Web Server
+After=network.target
+
+[Service]
+Type=simple
+User=${USER}
+Group=${GROUP}
+WorkingDirectory=${INSTALL_DIR}/web
+ExecStart=${PYTHON} -m http.server ${WEB_PORT} --bind ${WEB_BIND} --directory ${INSTALL_DIR}/web
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

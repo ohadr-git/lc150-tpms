@@ -6,8 +6,9 @@ Wants=bluetooth.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/home/pi/lc150-tpms/daemon
-ExecStart=/usr/bin/python3 /home/pi/lc150-tpms/daemon/tpms_ble_daemon.py
+Group=root
+WorkingDirectory=${INSTALL_DIR}
+ExecStart=${PYTHON} ${INSTALL_DIR}/daemon/tpms_ble_daemon.py
 Restart=always
 RestartSec=3
 

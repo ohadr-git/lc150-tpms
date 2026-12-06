@@ -1,34 +1,34 @@
-# Stage 0 tests
+# Stage 1 tests
 
 ## Automated gate
 
 From the repository root:
 
 ```bash
-python3 tests/run_stage.py --stage 0
+python3 tests/run_stage.py --stage 1
 ```
 
-Expected result: exit code 0 and `Stage 0: PASS`.
+Expected result: exit code 0 and `Stage 1: PASS`.
 
-Evidence is written to:
-
-```text
-stage/evidence/stage-0-results.json
-```
+Evidence: `stage/evidence/stage-1-results.json`.
 
 ## Coverage
 
-- Upstream daemon import with minimal D-Bus/GLib fakes.
-- Default profiles, sensor mapping, profile selection, simulated mode toggle and wizard cancellation.
-- Default and example config consistency.
-- Version manifest and author metadata.
-- Inline JavaScript syntax.
-- No private-key material in the package.
+- All Stage 0 baseline and contract tests.
+- Rendered unit paths, users and groups.
+- Loopback-only web bind and unprivileged web service.
+- Idempotent rendering.
+- Rejection of whitespace in install paths.
+- `deploy.sh --dry-run` without system changes.
+- TLS migration preserving files outside the web root.
+- Pages artifact private-key rejection.
+- Shell and Python syntax.
+- Removal of legacy static units.
 
 ## Isolation
 
-The gate does not use the network, Bluetooth, `/boot`, systemd or real D-Bus services. It writes only its evidence file and temporary JavaScript syntax-check files.
+The automated gate does not call `sudo`, `systemctl`, `mount`, or modify the host. Dry-run and migration tests use temporary directories.
 
 ## Failure handling
 
-Stop. Report the command, exit code and test output. Do not apply Stage 1.
+Stop. Report the command, exit code and test output. Do not apply Stage 2.
