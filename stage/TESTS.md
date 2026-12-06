@@ -1,32 +1,31 @@
-# Stage 3A tests
+# Stage 3B tests
 
 ## Automated gate
 
 From the repository root:
 
 ```bash
-python3 tests/run_stage.py --stage 3A
+python3 tests/run_stage.py --stage 3B
 ```
 
-Expected result: exit code 0 and `Stage 3A: PASS`.
+Expected result: exit code 0 and `Stage 3B: PASS`.
 
-Evidence: `stage/evidence/stage-3A-results.json`.
+Evidence: `stage/evidence/stage-3B-results.json`.
 
 ## Coverage
 
 - All earlier baseline and contract tests.
-- Fragmented, coalesced and oversized command frames.
-- Envelope/version/ID/payload validation and duplicate JSON keys.
-- Idempotency, ID conflict, TTL and eviction.
-- Notification ordering, telemetry coalescing, queue limits and writer failure recovery.
-- Profile create/duplicate, threshold validation, rotation validation and manual bind validation.
-- Save-failure rollback.
-- Protocol reassembly, idempotency across repeated frames, and invalid JSON errors.
+- Pairing-window duration, timeout and close behavior.
+- Paired+bonded authorization and unknown-peer rejection.
+- Agent rejection outside the pairing window.
+- Local control-socket permissions, commands and errors.
+- Encryption flags on RX/TX characteristics.
+- BLE writes rejected when security is uninitialized.
 
 ## Isolation
 
-No real Bluetooth, D-Bus, network or filesystem config writes. The transport tests use fake writers and the daemon tests patch persistence and broadcasting.
+No real Bluetooth adapter, bond store or network is used. BlueZ is represented by injected fakes. Hardware behavior is covered separately.
 
 ## Failure handling
 
-Stop. Report the command, exit code and test output. Do not apply Stage 3B.
+Stop. Report the command, exit code and test output. Do not apply Stage 4.
