@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "11dbbe25cbf936dbfd41c3a1ee242274584352a3",
+  "baseline_tree_equivalent": "4d4668d231d9b0a16fc7c3368902411c87172004",
+  "source_repo": "https://github.com/ohadr-git/lc150-tpms.git",
+  "author_name": "Ohad Rubinstein",
+  "author_email": "oh.rubinstein@gmail.com",
+  "work_status": "wip-pre-sdr"
+}
