@@ -13,6 +13,9 @@ class DaemonCharacterizationTests(unittest.TestCase):
         self.daemon.config_data = copy.deepcopy(self.daemon.DEFAULT_CONFIG)
         self.daemon.APP_STATE = "MONITOR"
         self.daemon.SYSTEM_MODE = "HIGHWAY"
+        self.daemon.receiver_source = "simulated"
+        self.daemon.receiver_status = "running"
+        self.daemon.receiver = None
         self.daemon.tires = {}
         self.daemon.tx_characteristic = None
         self.persist = mock.patch.object(self.daemon, "persist_config").start()

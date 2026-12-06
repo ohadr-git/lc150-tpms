@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from daemon.tpms_config import (
+    SCHEMA_VERSION,
     ConfigError,
     ConfigStore,
     default_config,
@@ -59,7 +60,7 @@ class Stage2ConfigTests(unittest.TestCase):
         self.assertTrue(self.path.is_file())
         result = self.store.load()
         self.assertEqual(result.status, "ok")
-        self.assertEqual(result.config["schema_version"], 1)
+        self.assertEqual(result.config["schema_version"], SCHEMA_VERSION)
         self.assertEqual(self.mount.events, ["enter", "exit"])
 
     def test_legacy_load_normalizes_without_writing(self):
@@ -70,7 +71,7 @@ class Stage2ConfigTests(unittest.TestCase):
         before = self.path.read_bytes()
         result = self.store.load()
         self.assertEqual(result.status, "legacy")
-        self.assertEqual(result.config["schema_version"], 1)
+        self.assertEqual(result.config["schema_version"], SCHEMA_VERSION)
         self.assertIn("04D3C1", result.config["profiles"]["prado_150"]["sensors"])
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.mount.events, [])

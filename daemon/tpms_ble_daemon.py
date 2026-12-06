@@ -17,6 +17,14 @@ try:
     )
     from tpms_transport import NotificationSender, TransportBusy
     from tpms_security import SecurityController
+    from tpms_receiver import NoneReceiver, ReplayFixture, ReplayReceiver, SimulatedReceiver
+    from tpms_state import (
+        apply_reading,
+        new_tire_state,
+        new_tires_for_profile,
+        snapshot_tires,
+        stale_after_seconds,
+    )
 except ImportError:
     from daemon.tpms_config import ConfigError, ConfigStore, default_config, validate_config
     from daemon.tpms_protocol import (
@@ -31,6 +39,14 @@ except ImportError:
     )
     from daemon.tpms_transport import NotificationSender, TransportBusy
     from daemon.tpms_security import SecurityController
+    from daemon.tpms_receiver import NoneReceiver, ReplayFixture, ReplayReceiver, SimulatedReceiver
+    from daemon.tpms_state import (
+        apply_reading,
+        new_tire_state,
+        new_tires_for_profile,
+        snapshot_tires,
+        stale_after_seconds,
+    )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 MOCK_MODE = True
@@ -63,6 +79,10 @@ tx_characteristic = None
 notification_sender = None
 idempotency_cache = IdempotencyCache()
 security_controller = None
+receiver_source = "none"
+receiver_status = "not_configured"
+receiver = None
+receiver_thread = None
 
 DEFAULT_CONFIG = default_config()
 config_store = None
@@ -88,7 +108,7 @@ def load_config():
             logging.error("Config initialization failed: %s", error)
     config_data = result.config
     config_status = result.status
-    reset_tire_data()
+    reset_readings()
     logging.info("Loaded config: Active=%s status=%s", config_data.get("active_profile"), config_status)
     return True
 
@@ -111,6 +131,7 @@ def get_active_profile():
     return config_data.get("profiles", {}).get(config_data.get("active_profile", ""), {})
 
 def reset_tire_data():
+    """Generate simulated baseline values for tests and explicit simulation."""
     global tires
     prof = get_active_profile()
     wheels = prof.get("wheels", ["FL", "FR", "RR", "RL"])
@@ -118,16 +139,27 @@ def reset_tire_data():
     sensors = prof.get("sensors", {})
     rev_sensors = {v: k for k, v in sensors.items()}
     now = time.time()
+    now_mono = time.monotonic()
     tires = {}
-    for w in wheels:
-        tires[w] = {
+    for wheel in wheels:
+        tire = new_tire_state(rev_sensors.get(wheel, "UNPAIRED"))
+        tire.update({
             "psi": round(base_p + random.uniform(-0.3, 0.3), 1),
             "temp": 24,
-            "sensor_id": rev_sensors.get(w, "UNPAIRED"),
             "rssi": -65,
             "battery": "OK",
-            "last_seen": now
-        }
+            "last_seen": now,
+            "last_seen_mono": now_mono,
+        })
+        tires[wheel] = tire
+
+
+def reset_readings():
+    global tires
+    if receiver_source == "simulated":
+        reset_tire_data()
+    else:
+        tires = new_tires_for_profile(config_data)
 
 class Characteristic(dbus.service.Object):
     def __init__(self, bus, index, uuid, flags, service):
@@ -252,7 +284,7 @@ def _apply_command(command, payload):
         profile_id = _require_profile(payload.get("id"))
         config_data["active_profile"] = profile_id
         SYSTEM_MODE = "HIGHWAY"
-        reset_tire_data()
+        reset_readings()
         return {"active_profile": profile_id}, True
 
     if command == "profile.create":
@@ -265,7 +297,7 @@ def _apply_command(command, payload):
         candidate["profiles"][profile_id] = copy.deepcopy(payload)
         candidate["active_profile"] = profile_id
         config_data = _validated_candidate(candidate)
-        reset_tire_data()
+        reset_readings()
         return {"id": profile_id}, True
 
     if command == "profile.delete":
@@ -276,7 +308,7 @@ def _apply_command(command, payload):
         del profiles[profile_id]
         if config_data.get("active_profile") == profile_id:
             config_data["active_profile"] = next(iter(profiles))
-        reset_tire_data()
+        reset_readings()
         return {"id": profile_id}, True
 
     if command == "profile.thresholds":
@@ -303,7 +335,7 @@ def _apply_command(command, payload):
         }
         config_data = _validated_candidate(candidate)
         if profile_id == config_data.get("active_profile"):
-            reset_tire_data()
+            reset_readings()
         return {"id": profile_id}, True
 
     if command == "profile.bind":
@@ -321,7 +353,7 @@ def _apply_command(command, payload):
         candidate["profiles"][profile_id]["sensors"][sensor_id] = wheel
         config_data = _validated_candidate(candidate)
         if profile_id == config_data.get("active_profile"):
-            reset_tire_data()
+            reset_readings()
         return {"id": profile_id, "wheel": wheel, "sensor_id": sensor_id}, True
 
     if command == "profile.wizard_start":
@@ -355,7 +387,7 @@ def _apply_command(command, payload):
             profile["sensors"] = dict(wizard_bonded)
             config_data = _validated_candidate(config_data)
             if wizard_target_profile == config_data.get("active_profile"):
-                reset_tire_data()
+                reset_readings()
             APP_STATE = "MONITOR"
         return {
             "sensor_id": simulated_id,
@@ -371,14 +403,15 @@ def _apply_command(command, payload):
         if new_mode == "OFFROAD" and not profile.get("thresholds", {}).get("offroad_enabled", False):
             raise ProtocolError("OFFROAD_DISABLED", "off-road mode is disabled for this profile")
         SYSTEM_MODE = new_mode
-        target = (
-            18.0
-            if SYSTEM_MODE == "OFFROAD"
-            else profile.get("thresholds", {}).get("target_psi", 35.0)
-        )
-        for wheel in tires:
-            if wheel != "SP":
-                tires[wheel]["psi"] = target + round(random.uniform(-0.3, 0.3), 1)
+        if receiver_source == "simulated":
+            target = (
+                profile.get("thresholds", {}).get("offroad_target_psi", 18.0)
+                if SYSTEM_MODE == "OFFROAD"
+                else profile.get("thresholds", {}).get("target_psi", 35.0)
+            )
+            for wheel in tires:
+                if wheel != "SP":
+                    tires[wheel]["psi"] = target + round(random.uniform(-0.3, 0.3), 1)
         return {"mode": SYSTEM_MODE}, False
 
     raise ProtocolError("UNKNOWN_COMMAND", f"unknown command: {command}")
@@ -485,6 +518,62 @@ def enqueue_text(text, telemetry=False):
     except (TransportBusy, TypeError) as error:
         logging.error("Notification enqueue failed: %s", error)
 
+def configure_receiver(source=None, replay_file=None):
+    global receiver_source, receiver_status, receiver
+    source = source or os.environ.get("TPMS_RECEIVER", "none")
+    if source not in {"none", "simulated", "replay"}:
+        raise ValueError(f"unknown receiver source: {source}")
+    if receiver is not None:
+        receiver.stop()
+    receiver_source = source
+    if source == "none":
+        receiver = NoneReceiver()
+        receiver_status = "not_configured"
+    elif source == "simulated":
+        receiver = SimulatedReceiver(lambda: config_data, lambda: SYSTEM_MODE)
+        receiver_status = "running"
+    else:
+        fixture_path = replay_file or os.environ.get("TPMS_REPLAY_FILE")
+        if not fixture_path:
+            raise ValueError("TPMS_REPLAY_FILE is required for replay")
+        receiver = ReplayReceiver(ReplayFixture.load(fixture_path))
+        receiver_status = "loaded"
+    reset_readings()
+    return receiver
+
+
+def on_receiver_reading(reading):
+    with state_lock:
+        applied = apply_reading(
+            tires,
+            config_data,
+            reading.get("sensor_id"),
+            reading.get("psi"),
+            reading.get("temp_c"),
+            reading.get("rssi"),
+            reading.get("battery"),
+            time.time(),
+            time.monotonic(),
+        )
+        if not applied:
+            logging.debug("Ignored reading from unknown or invalid sensor")
+    broadcast_telemetry()
+
+
+def receiver_loop():
+    global receiver_status
+    current = receiver
+    if current is None:
+        return
+    try:
+        current.run(on_receiver_reading)
+    except Exception as error:
+        receiver_status = "fault"
+        logging.exception("Receiver failed: %s", error)
+        return
+    receiver_status = current.health
+
+
 def broadcast_telemetry():
     if not tx_characteristic: return
     with state_lock:
@@ -501,17 +590,16 @@ def broadcast_telemetry():
                 "thresholds": v.get("thresholds", {})
             })
 
-        tires_out = {}
-        now = time.time()
-        for w, d in tires.items():
-            tires_out[w] = {
-                "psi": round(d["psi"], 1),
-                "temp": d["temp"],
-                "sensor_id": d["sensor_id"],
-                "battery": d["battery"],
-                "rssi": d["rssi"],
-                "last_seen_sec": int(now - d["last_seen"])
-            }
+        tires_out = snapshot_tires(
+            tires,
+            config_data,
+            SYSTEM_MODE,
+            receiver_source,
+            receiver.health if receiver is not None else receiver_status,
+            time.time(),
+            time.monotonic(),
+            stale_after_seconds(config_data),
+        )
 
         if APP_STATE == "WIZARD":
             w_prof = config_data.get("profiles", {}).get(wizard_target_profile, {})
@@ -520,6 +608,8 @@ def broadcast_telemetry():
                 "state": "WIZARD",
                 "config_status": config_status,
                 "config_revision": config_revision,
+                "source": receiver_source,
+                "receiver_status": receiver.health if receiver is not None else receiver_status,
                 "wizard_profile_id": wizard_target_profile,
                 "wizard_profile_name": w_prof.get("name", "Vehicle"),
                 "step": wheels[wizard_step_idx] if wizard_step_idx < len(wheels) else "DONE",
@@ -533,6 +623,9 @@ def broadcast_telemetry():
                 "state": "MONITOR",
                 "config_status": config_status,
                 "config_revision": config_revision,
+                "source": receiver_source,
+                "simulated": receiver_source == "simulated",
+                "receiver_status": receiver.health if receiver is not None else receiver_status,
                 "mode": SYSTEM_MODE,
                 "active_profile": config_data.get("active_profile"),
                 "name": prof.get("name", "Vehicle"),
@@ -545,17 +638,8 @@ def broadcast_telemetry():
             }
     send_payload(payload, telemetry=True)
 
-def mock_telemetry_loop():
-    while True:
-        time.sleep(2.0)
-        with state_lock:
-            if APP_STATE == "MONITOR":
-                for w in tires:
-                    tires[w]["psi"] = round(tires[w]["psi"] + random.uniform(-0.1, 0.1), 1)
-        broadcast_telemetry()
-
 def main():
-    global security_controller
+    global security_controller, receiver_thread
     load_config()
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
@@ -570,6 +654,10 @@ def main():
     )
     security_controller.start()
     logging.info("BLE pairing is closed; use the local pairing command to open a window")
+
+    configure_receiver()
+    receiver_thread = threading.Thread(target=receiver_loop, name="tpms-receiver", daemon=True)
+    receiver_thread.start()
 
     service_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), GATT_MANAGER_IFACE)
     ad_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), LE_ADVERTISING_MANAGER_IFACE)

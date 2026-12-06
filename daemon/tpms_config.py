@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_CONFIG_BYTES = 1024 * 1024
 PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 SENSOR_ID_PATTERN = re.compile(r"^(?:[0-9A-F]{6}|[0-9A-F]{8})$")
@@ -49,6 +49,7 @@ NUMERIC_THRESHOLDS = set(REQUIRED_THRESHOLDS) | {
 BASE_DEFAULT_CONFIG = {
     "schema_version": SCHEMA_VERSION,
     "active_profile": "prado_150",
+    "monitoring": {"stale_after_sec": 10.0},
     "profiles": {
         "prado_150": {
             "name": "Land Cruiser 150",
@@ -249,6 +250,20 @@ def validate_config(raw):
     active = config.get("active_profile")
     if not isinstance(active, str) or active not in profiles:
         errors.append("active_profile must name an existing profile")
+
+    monitoring = config.get("monitoring", {})
+    if not isinstance(monitoring, dict):
+        errors.append("monitoring must be an object")
+    else:
+        merged_monitoring = {"stale_after_sec": 10.0}
+        merged_monitoring.update(copy.deepcopy(monitoring))
+        stale_after = merged_monitoring.get("stale_after_sec")
+        if (
+            not _is_number(stale_after)
+            or not 0.1 <= stale_after <= 3600
+        ):
+            errors.append("monitoring.stale_after_sec must be between 0.1 and 3600")
+        config["monitoring"] = merged_monitoring
 
     normalized_profiles = {}
     for profile_id, profile in profiles.items():

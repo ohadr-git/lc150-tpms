@@ -1,37 +1,23 @@
-# Stage 3B hardware gate
+# Stage 4 hardware gate
 
-Bench Pi and phone only. Record the BlueZ version. Do not save device addresses, packet captures, bonds or keys.
+Bench Pi. This stage verifies state and replay only; it does not verify RF reception.
 
-## Pairing window
-
-```bash
-bluetoothctl --version
-sudo python3 scripts/pair_device.py --status
-sudo python3 scripts/pair_device.py --seconds 60
-bluetoothctl show
-```
-
-Expected: status is closed before the command; `Pairable: yes` appears only during the window. After 60 seconds, `sudo python3 scripts/pair_device.py --status` reports closed.
-
-## Phone pairing and bond
-
-1. While the window is open, pair the target phone with `LC150-TPMS` from the phone's Bluetooth settings.
-2. On the Pi, inspect the phone's BlueZ device properties using `bluetoothctl info`.
-3. Confirm `Paired: yes` and `Bonded: yes`.
-4. Reboot the Pi and confirm the bond persists.
-5. Remove the test bond after the check and confirm the phone can no longer write.
-
-## Characteristic flags
+## Replay through the real config
 
 ```bash
-busctl --system introspect org.bluez /org/bluez/service0/char0
-busctl --system introspect org.bluez /org/bluez/service0/char1
+python3 tests/hardware/stage4_verify.py --replay-file tests/fixtures/replay_normal.jsonl
 ```
 
-Expected: TX flags include `encrypt-notify`; RX flags include `encrypt-write`.
+Expected: exit 0, `readings_applied` equals the fixture event count, and FL/FR/RR have readings. Evidence: `stage/evidence/stage-4-pi.json`.
 
-## Limits
+## Default receiver check
 
-NoInputNoOutput can use Just Works pairing. This encrypts the link but does not prove identity against an active nearby attacker. Record that limitation in the handoff.
+1. Start the daemon without `TPMS_RECEIVER`.
+2. Confirm the service is active.
+3. Confirm telemetry reports `source: "none"` and no simulated pressure values. The Stage 5 test client can display this state.
 
-Actual protocol exchange and unpaired-write behavior are exercised with the Stage 5 test page.
+## Replay mode
+
+Replay mode is exercised by the automated tests and `tests/hardware/stage4_verify.py`. No separate daemon launch is required at this stage.
+
+Record the Pi OS version and results. Do not record device identifiers or config contents.

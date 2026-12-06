@@ -60,3 +60,15 @@ Telemetry and responses are separate messages. Telemetry is coalesced to the new
 ## Compatibility
 
 The Python `handle_incoming_command()` function remains for baseline characterization tests. BLE writes use the versioned protocol above. The old web UI is not a supported Stage 3A client.
+## Stage 4 monitoring fields
+
+Monitor payloads include:
+
+- `source`: `none`, `simulated` or `replay`. `live` is reserved.
+- `simulated`: true only for simulated data.
+- `receiver_status`: receiver health such as `not_configured`, `running`, `finished` or `fault`.
+- `tires.<wheel>.reasons`: all applicable reasons.
+- `tires.<wheel>.primary`: the highest-priority reason.
+- `tires.<wheel>.last_seen_sec`: seconds since the reading arrived, or null.
+
+Reason codes are `OK`, `CHECK_PRESSURE`, `HIGH_TEMPERATURE`, `LOW_PRESSURE`, `UNPAIRED`, `STALE`, `NO_DATA` and `RECEIVER_FAULT`. Simulated and replayed values must be labeled as such by the client.

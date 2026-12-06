@@ -1,31 +1,33 @@
-# Stage 3B tests
+# Stage 4 tests
 
 ## Automated gate
 
 From the repository root:
 
 ```bash
-python3 tests/run_stage.py --stage 3B
+python3 tests/run_stage.py --stage 4
 ```
 
-Expected result: exit code 0 and `Stage 3B: PASS`.
+Expected result: exit code 0 and `Stage 4: PASS`.
 
-Evidence: `stage/evidence/stage-3B-results.json`.
+Evidence: `stage/evidence/stage-4-results.json`.
 
 ## Coverage
 
 - All earlier baseline and contract tests.
-- Pairing-window duration, timeout and close behavior.
-- Paired+bonded authorization and unknown-peer rejection.
-- Agent rejection outside the pairing window.
-- Local control-socket permissions, commands and errors.
-- Encryption flags on RX/TX characteristics.
-- BLE writes rejected when security is uninitialized.
+- No-data, low/check pressure, temperature, stale, unpaired and receiver-fault reasons.
+- Off-road threshold behavior.
+- Reading application to mapped wheels, unknown sensors and invalid values.
+- Snapshot freshness and reason output.
+- Replay fixture validation, ordering and completion.
+- Simulated receiver emission.
+- Daemon default `none`, explicit simulation and replay.
+- Config schema version 2 and stale-timeout migration.
 
 ## Isolation
 
-No real Bluetooth adapter, bond store or network is used. BlueZ is represented by injected fakes. Hardware behavior is covered separately.
+No real Bluetooth, receiver hardware or config writes. Replay and simulation are synthetic and labeled.
 
 ## Failure handling
 
-Stop. Report the command, exit code and test output. Do not apply Stage 4.
+Stop. Report the command, exit code and test output. Do not apply Stage 5.

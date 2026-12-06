@@ -1,6 +1,7 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "active_profile": "prado_150",
+  "monitoring": {"stale_after_sec": 10.0},
   "profiles": {
     "prado_150": {
       "name": "Land Cruiser 150",
