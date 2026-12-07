@@ -16,6 +16,7 @@ try:
         success_response,
     )
     from tpms_transport import NotificationSender, TransportBusy
+    from tpms_security import SecurityController
 except ImportError:
     from daemon.tpms_config import ConfigError, ConfigStore, default_config, validate_config
     from daemon.tpms_protocol import (
@@ -29,6 +30,7 @@ except ImportError:
         success_response,
     )
     from daemon.tpms_transport import NotificationSender, TransportBusy
+    from daemon.tpms_security import SecurityController
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 MOCK_MODE = True
@@ -60,6 +62,7 @@ wizard_bonded = {}
 tx_characteristic = None
 notification_sender = None
 idempotency_cache = IdempotencyCache()
+security_controller = None
 
 DEFAULT_CONFIG = default_config()
 config_store = None
@@ -141,7 +144,7 @@ class Characteristic(dbus.service.Object):
 
 class UartTxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
-        super().__init__(bus, index, UART_TX_UUID, ['notify'], service)
+        super().__init__(bus, index, UART_TX_UUID, ['notify', 'encrypt-notify'], service)
     @dbus.service.method(GATT_CHRC_IFACE)
     def StartNotify(self):
         # BlueZ calls this once for every phone that enables notifications.
@@ -171,12 +174,23 @@ class UartTxCharacteristic(Characteristic):
 
 class UartRxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
-        super().__init__(bus, index, UART_RX_UUID, ['write', 'write-without-response'], service)
-        self.framer = CommandFramer()
+        super().__init__(
+            bus,
+            index,
+            UART_RX_UUID,
+            ['write', 'write-without-response', 'encrypt-write'],
+            service,
+        )
+        self.framers = {}
     @dbus.service.method(GATT_CHRC_IFACE, in_signature='aya{sv}')
     def WriteValue(self, value, options):
+        device_path = options.get("device") if hasattr(options, "get") else None
+        if security_controller is None or not security_controller.authorize_device(device_path):
+            logging.warning("Rejected BLE write from an unpaired or unknown device")
+            return
         try:
-            handle_protocol_frame(bytes(value), self.framer)
+            framer = self.framers.setdefault(str(device_path), CommandFramer())
+            handle_protocol_frame(bytes(value), framer)
         except Exception as error:
             logging.error("BLE cmd execution err: %s", error)
 
@@ -557,6 +571,7 @@ def mock_telemetry_loop():
         broadcast_telemetry()
 
 def main():
+    global security_controller
     load_config()
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     # dbus-python documents this as required before a second thread starts.
@@ -565,6 +580,14 @@ def main():
     adapter_path = "/org/bluez/hci0"
     adapter_props = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), DBUS_PROP_IFACE)
     adapter_props.Set("org.bluez.Adapter1", "Powered", dbus.Boolean(True))
+
+    security_controller = SecurityController.from_bus(
+        bus,
+        adapter_path,
+        os.environ.get("TPMS_CONTROL_SOCKET", "/run/lc150-tpms/control.sock"),
+    )
+    security_controller.start()
+    logging.info("BLE pairing is closed; use the local pairing command to open a window")
 
     service_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), GATT_MANAGER_IFACE)
     ad_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), LE_ADVERTISING_MANAGER_IFACE)
