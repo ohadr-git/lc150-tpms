@@ -21,6 +21,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Check web artifact for private key material
+        run: python3 scripts/check_web_artifact.py --web-dir web
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
