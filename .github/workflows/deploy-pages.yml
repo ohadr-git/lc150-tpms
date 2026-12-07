@@ -3,38 +3,76 @@ name: Deploy PWA to GitHub Pages
 on:
   push:
     branches: ["main"]
+  # A manual run may deploy a non-main branch (the WIP bench gates use
+  # wip/staged-r3). Which branches can actually deploy is decided by the
+  # github-pages environment's deployment branch policies, not by this file.
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
   cancel-in-progress: false
 
 jobs:
-  build:
+  test:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Check web artifact for private key material
-        run: python3 scripts/check_web_artifact.py --web-dir web
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Check generated web assets
+        run: python3 scripts/build_web.py --check
+
+      - name: Run WIP test gate
+        run: python3 tests/run_stage.py --stage 7A
+
+  build:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build WIP web artifact
+        run: |
+          python3 scripts/stage_wip_build.py \
+            --web-dir web \
+            --output-dir "$RUNNER_TEMP/wip-web" \
+            --build "${{ github.run_number }}" \
+            --source-commit "${{ github.sha }}"
+
+      - name: Check artifact for private key material
+        run: python3 scripts/check_web_artifact.py --web-dir "$RUNNER_TEMP/wip-web"
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: './web'
+          path: ${{ runner.temp }}/wip-web
 
   deploy:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

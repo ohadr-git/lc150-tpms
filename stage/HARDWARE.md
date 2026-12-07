@@ -1,30 +1,42 @@
-# Stage 6B hardware gate
+# Stage 7A hardware gate
 
-Bench Pi and target phone. At this stage CI does not stamp build numbers, so every deploy is build 1 and no update can be observed. The update path is checked on the phone at Stage 7A.
+No Pi changes. This gate verifies the CI path that the live test will use, and the phone update path rebuilt in Stage 6B. Stage 7A is the first stage where CI stamps a build number, so it is the first stage where an update can be observed.
 
-## Publish this WIP build to Pages
+## WIP branch
 
-```bash
-gh workflow run deploy-pages.yml --ref wip/staged-r3
-gh run list --workflow deploy-pages.yml --limit 1
-```
+1. Push the WIP branch.
+2. Confirm the `WIP tests` workflow runs and passes.
+3. Confirm it does not deploy to Pages.
+4. Download the test evidence artifact and check it contains the generated stage results.
 
-Wait for the run to succeed. The `wip/staged-r3` branch policy comes from the Stage 5 `HARDWARE.md` step 0. This replaces the live Pages app until the next deploy from `main`.
+## Build artifact
 
-The phone may still have a worker from an earlier deploy that takes over differently. Before the checks, close the app and every tab of the Pages site, for example by swiping the app away from recent apps, then open it again.
+1. Run the WIP build from a clean checkout with a test build number:
+   ```bash
+   python3 scripts/stage_wip_build.py --web-dir web --output-dir /tmp/lc150-wip --build 42
+   ```
+2. Confirm `version.json` and `app-version.js` both carry build 42, `build-info.json` carries the commit, and the service-worker cache name in `sw.js` contains `-b42-`.
+3. Confirm the artifact contains no private key material:
+   ```bash
+   python3 scripts/check_web_artifact.py --web-dir /tmp/lc150-wip
+   ```
 
-After deploying the Pi code, run `sudo python3 tests/hardware/service_health.py --stage 6B` and require exit 0.
+## Phone update path
 
-## Version display
+The `wip/staged-r3` branch policy comes from the Stage 5 `HARDWARE.md` step 0. Each run below replaces the live Pages app until the next deploy from `main`.
 
-- Open the app. The top row shows the version and build, for example `v1.1-offline · WIP 1`.
-- The version stays visible offline.
+1. Deploy the WIP branch, wait for the run to succeed, and note its build number:
+   ```bash
+   gh workflow run deploy-pages.yml --ref wip/staged-r3
+   gh run list --workflow deploy-pages.yml --limit 1
+   ```
+   The build number is the run number shown by `gh run list`.
+2. The phone may still have a worker from a build before the Stage 6B rebuild, and that worker takes over differently. Close the app and every tab of the Pages site, for example by swiping the app away from recent apps, then open the app. Its header must show the build from step 1. If it does not, close and reopen it once more and record what each launch showed.
+3. With the app open and idle (BLE disconnected, no dialog open), deploy again with the same command. Note the new, higher build number.
+4. Relaunch the app with a stable connection. Pass: within one relaunch the header changes to the new build, exactly one reload happens, and a further relaunch causes no reload.
+5. Open the app and connect BLE. Deploy a third time, and keep the app open and connected for at least two minutes after the run succeeds. Pass: no reload happens while connected. The app checks for updates only at launch, so nothing is expected until the next launch. Disconnect, close the app, and relaunch. Pass: the update applies once, and the header shows the third build.
+6. With airplane mode on, relaunch. Pass: the app opens from the cache with the last build, and no reload happens.
 
-## Offline behavior
+Record the browser name and version from the browser's About page, the three build numbers, and pass/fail for each step. Do not record device identifiers.
 
-- Load the app once, then enable airplane mode and relaunch. The app opens from the cache and stays usable.
-- Restore connectivity and relaunch. With no newer build, no reload occurs.
-
-The 5-second deadline is covered by the automated fake-timer test. Do not claim a phone timeout test unless a slow network was actually used.
-
-Record the browser name and version from the browser's About page, the Pi OS and BlueZ versions, and pass/fail. Do not record device identifiers.
+The `main` Pages deployment and Pi live test are Stage 7C. Stage 7C also undoes the WIP Pages deploys.
