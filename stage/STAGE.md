@@ -1,15 +1,12 @@
-# Stage 7B — Service identity and config migration
+# Stage 7C — WIP integration and handoff
 
 ## Changes
 
-- The daemon runs as a dedicated `lc150-tpms` system user, with supplementary group `bluetooth`. It no longer runs as root.
-- Runtime config moves to `/var/lib/lc150-tpms/tpms_config.json` (mode 0600, owned by the service user). The legacy boot-partition config is imported once and never modified.
-- Added `scripts/migrate_config.py`: refuses an invalid legacy file, never overwrites a valid target, supports `--dry-run`.
-- Added a D-Bus policy (`/etc/dbus-1/system.d/lc150-tpms.conf`) that explicitly allows the service user to send to and receive from `org.bluez`. It grants nothing beyond the defaults: BlueZ 5.82's own `bluetooth.conf` already lets every user send to `org.bluez`, and the dbus 1.16 system policy lets every user receive method calls. It does not restrict other users. Access control is the bond check from Stage 3B.
-- **Bench round 2:** `HARDWARE.md` redeploys a WIP Pages build if needed and repeats the Stage 5 ten-reconnect first-line check with the daemon running as `lc150-tpms`.
-- systemd hardening: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp`, empty capability sets, and an address-family allowlist.
-- Deploy fails closed if the service user cannot read the checkout. Pi OS home directories are often 0700, so install under `/opt/lc150-tpms`.
+- Added `MAIN_LIVE_TEST.md`: publish to `main`, deploy to Pages and the Pi, and run every hardware gate in order.
+- Added `SDR_INTEGRATION_HANDOFF.md`: what is proven, what is not, known limits, the receiver integration contract, and a live-test record table.
+- Added repository hygiene tests: no personal paths, Amazon email, MAC addresses, wildcard binds or hardcoded `/home/pi` installs; all staged commits authored by the email recorded in `tests/baseline_info.json`.
+- **Bench round 2:** the author check reads the email and baseline commit from `tests/baseline_info.json` and fails on an empty history. `MAIN_LIVE_TEST.md` runs the phone update path from Stage 7A, and adds a cleanup section for the bench leftovers: the WIP Pages branch policies (`wip/staged-r3`, and `wip/staged-r2` id 69809592), the round-1 sudoers files, the profile backup, and the phone bond.
 
 ## Gate
 
-Run `python3 tests/run_stage.py --stage 7B`, then the fail-closed Pi verifier in `HARDWARE.md`. If BlueZ refuses the non-root daemon, stop and report. Do not revert to root as a workaround.
+Run `python3 tests/run_stage.py --stage 7C`, then follow `MAIN_LIVE_TEST.md`. SDR work starts only after every live-test section passes.
