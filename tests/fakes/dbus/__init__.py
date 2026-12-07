@@ -35,6 +35,10 @@ class _GlibMainLoopModule(types.ModuleType):
         def __init__(self, *args, **kwargs):
             pass
 
+    @staticmethod
+    def threads_init():
+        pass
+
 
 class _Dummy:
     def __init__(self, *args, **kwargs):

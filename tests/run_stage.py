@@ -31,7 +31,10 @@ def iter_repo_files():
     for path in REPO.rglob("*"):
         if not path.is_file():
             continue
-        if ".git" in path.parts:
+        relative = path.relative_to(REPO)
+        if ".git" in relative.parts:
+            continue
+        if relative.parts[:2] == ("stage", "evidence"):
             continue
         yield path
 
