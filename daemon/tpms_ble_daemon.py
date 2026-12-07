@@ -8,6 +8,7 @@ try:
     from tpms_protocol import (
         CommandFramer,
         IdempotencyCache,
+        PROTOCOL_VERSION,
         ProtocolError,
         decode_command,
         encode_message,
@@ -31,6 +32,7 @@ except ImportError:
     from daemon.tpms_protocol import (
         CommandFramer,
         IdempotencyCache,
+        PROTOCOL_VERSION,
         ProtocolError,
         decode_command,
         encode_message,
@@ -251,6 +253,9 @@ def _apply_command(command, payload):
     global APP_STATE, SYSTEM_MODE, wizard, wizard_error, config_data
     if command == "ping":
         return {"pong": True}, False
+
+    if command == "hello":
+        return {"protocol": PROTOCOL_VERSION, "source": receiver_source}, False
 
     if command == "profile.select":
         profile_id = _require_profile(payload.get("id"))

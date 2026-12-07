@@ -1,54 +1,24 @@
-# Stage 4 hardware gate
+# Stage 5 hardware gate
 
-Bench Pi. Install dir `/opt/lc150-tpms`. Node must be on `PATH` for the automated gate (for example `export PATH=/home/pi/tools/node/bin:$PATH`).
+Bench Pi and target phone. Use the repository's GitHub Pages URL at `/bench/stage5.html`.
 
-## 1. Deploy and service health
+## Pairing
 
-```bash
-sudo ./scripts/deploy.sh --install-dir /opt/lc150-tpms
-sudo python3 tests/hardware/service_health.py --stage 4
-```
+1. On the Pi, open a bounded pairing window:
+   ```bash
+   sudo python3 scripts/pair_device.py --seconds 60
+   ```
+2. Open the bench page in the phone browser and tap `CONNECT`.
+3. Complete pairing if the phone prompts.
 
-Expected: exit 0. The check watches the service for 30 s and fails on any restart, a non-running state, or a traceback in the current invocation's journal. This is the check that would have caught the original crash.
+## Checks
 
-## 2. Stage 3B flag check (bench finding F1)
+- State reaches `READY`; PING returns `pong`.
+- Telemetry shows `source=none` by default and no fabricated pressures.
+- `DISCONNECT` returns to `IDLE` and does not reconnect.
+- Background/resume and a Pi restart produce a reconnect without another device chooser, or a clear tap-to-reconnect state.
+- Moving out of range and back produces a bounded reconnect attempt and no repeated chooser.
+- An unpaired client cannot write; pairing outside the window is rejected.
+- Split/long sessions produce no protocol errors in the page log.
 
-```bash
-sudo python3 tests/hardware/ble_flags_verify.py
-```
-
-Expected: `"status": "PASS"`, TX has `encrypt-notify`, RX has `encrypt-write`. `UNVERIFIED` means the flags could not be read; record the `reason` and stop.
-
-## 3. Replay through the real config
-
-```bash
-python3 tests/hardware/stage4_verify.py --replay-file tests/fixtures/replay_normal.jsonl
-```
-
-Expected: exit 0, `readings_applied` equals the fixture event count.
-
-## 4. Restore your profiles (bench finding F4)
-
-Your profiles are in `/home/pi/tpms_config.backup.json`. Inspect first; this prints layouts and sensor counts only:
-
-```bash
-python3 scripts/convert_config.py /home/pi/tpms_config.backup.json
-```
-
-If the status is `ok` or `legacy`, write a converted copy, check it, then install it:
-
-```bash
-python3 scripts/convert_config.py /home/pi/tpms_config.backup.json --write-to /home/pi/tpms_config.v3.json
-python3 scripts/convert_config.py /home/pi/tpms_config.v3.json
-sudo cp /home/pi/tpms_config.v3.json /boot/firmware/tpms_config.json
-sudo systemctl restart lc150-tpms.service
-sudo python3 tests/hardware/service_health.py --stage 4-restored
-```
-
-The backup itself is never modified. If the status is `invalid`, record the message and keep the example config.
-
-## 5. Default receiver
-
-With no `TPMS_RECEIVER`, telemetry reports `source: "none"` and every tyre `NO_DATA`. The Stage 5 bench page can display this.
-
-Record Pi OS, BlueZ version and pass/fail. Do not record addresses, sensor IDs or config contents.
+Record phone browser version, Pi OS, BlueZ version and pass/fail. Do not record Bluetooth addresses, bonds, IP addresses or packet captures.
