@@ -145,10 +145,28 @@
         "metadata_identity",
         "no_private_key_material"
       ]
+    },
+    "6B": {
+      "name": "PWA and Git updater",
+      "baseline_tests": [],
+      "contract_tests": [
+        "tests/contract/test_*.py"
+      ],
+      "node_tests": [
+        "tests/js/*.test.js"
+      ],
+      "required_tools": [
+        "python3",
+        "node"
+      ],
+      "static_checks": [
+        "version_manifest",
+        "metadata_identity",
+        "no_private_key_material"
+      ]
     }
   },
   "planned_stages": [
-    "6B",
     "7A",
     "7B",
     "7C"
