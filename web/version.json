@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "version": "v1.1-offline",
+  "build": 1,
+  "channel": "wip",
+  "source_commit": "11dbbe25cbf936dbfd41c3a1ee242274584352a3"
+}
