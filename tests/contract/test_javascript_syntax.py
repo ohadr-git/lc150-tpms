@@ -1,5 +1,6 @@
 """Syntax-check inline JavaScript without emulating a browser."""
 
+import glob
 import shutil
 import subprocess
 import tempfile
@@ -40,26 +41,34 @@ class ScriptCollector(HTMLParser):
 
 
 class JavaScriptSyntaxTests(unittest.TestCase):
-    def test_inline_scripts_parse(self):
+    def assert_scripts_parse(self, path):
         node = shutil.which("node")
         self.assertIsNotNone(node, "node is required for JavaScript syntax checks")
-        html = (REPO / "web" / "index.html").read_text(encoding="utf-8")
         collector = ScriptCollector()
-        collector.feed(html)
-        self.assertTrue(collector.scripts, "no inline scripts found")
-        self.assertFalse(collector.external, "external scripts are not part of the baseline contract")
+        collector.feed(path.read_text(encoding="utf-8"))
+        self.assertTrue(collector.scripts, f"no inline scripts found in {path}")
+        self.assertFalse(collector.external, f"external scripts are not allowed in {path}")
         with tempfile.TemporaryDirectory(prefix="lc150-js-") as temp_dir:
             for index, script in enumerate(collector.scripts):
-                path = Path(temp_dir) / f"inline-{index}.js"
-                path.write_text(script, encoding="utf-8")
+                script_path = Path(temp_dir) / f"{path.stem}-{index}.mjs"
+                script_path.write_text(script, encoding="utf-8")
                 result = subprocess.run(
-                    [node, "--check", str(path)],
+                    [node, "--check", str(script_path)],
                     text=True,
                     capture_output=True,
                     timeout=20,
                     check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+
+    def test_inline_scripts_parse(self):
+        self.assert_scripts_parse(REPO / "web" / "index.html")
+
+    def test_bench_scripts_parse(self):
+        pages = sorted(glob.glob(str(REPO / "web" / "bench" / "*.html")))
+        self.assertTrue(pages, "no bench pages found")
+        for page in pages:
+            self.assert_scripts_parse(Path(page))
 
 
 if __name__ == "__main__":

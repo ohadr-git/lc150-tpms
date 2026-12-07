@@ -1,22 +1,17 @@
-# Stage 4 — Monitoring state and receiver boundary (rebuilt)
-
-Rebuilt after the bench run found the daemon crashing on start. See `REBUILD_NOTES.md` in the export.
+# Stage 5 — Web BLE client
 
 ## Changes
 
-- `daemon/tpms_state.py`: no-data states, per-reading monotonic freshness, alert reasons and primary severity.
-- `daemon/tpms_receiver.py`: `none`, `simulated` and `replay` receivers. `live` is reserved; no RF protocol is implemented.
-- **Startup fix:** `main()` starts `telemetry_loop()`, which broadcasts every 2 s so stale and no-data transitions reach clients. A contract test now runs `main()` against fakes.
-- **Mock isolation:** the daemon never fabricates readings. All fake data lives in `SimulatedReceiver`. Mode toggle no longer rewrites pressures.
-- **Pairing wizard:** `daemon/tpms_wizard.py` binds sensors from receiver readings through a pluggable learn policy. `wizard.request_detect` replaces `wizard.simulate` and works only with the simulated receiver. The old `SIM:*` mapping is removed.
-- **Mock inventory:** every fake-input spot carries a `MOCK-SDR:<id>` marker listed in `docs/MOCK_INVENTORY.md`, enforced by a test.
-- **Config schema 3:** converts unversioned, v1, this project's v2 and the live-SDR v2 format. Unknown v2 shapes are rejected and preserved. Sensor IDs of 6-8 hex digits and an optional `0x` prefix are accepted.
-- `scripts/convert_config.py`: prints a summary of a config (no sensor IDs) and optionally writes a converted copy.
-- Scripts with a `#!` line are committed executable, enforced by a test.
-- Pi checks: `tests/hardware/service_health.py` (no restarts, no tracebacks) and `tests/hardware/ble_flags_verify.py` (the Stage 3B flag check that could not run).
-- Baseline characterization tests gate Stages 0-3B only.
-- **Bench round 2:** `broadcast_telemetry()` returns before building a payload when no phone is subscribed. `TELEMETRY_INTERVAL_SEC` moved to `daemon/tpms_tuning.py`. `ble_flags_verify.py` reads the daemon's objects without introspection, so it no longer logs `AccessDenied`. `HARDWARE.md` step 4 installs the restored config with `convert_config.py --write-to`, which remounts the read-only `/boot/firmware`.
+- Added `web/protocol.js`: versioned command encoding, response validation, bounded newline framing and UTF-8 handling.
+- Added `web/ble-client.js`: injectable Web Bluetooth adapter, explicit connection state machine, listener-before-subscribe, real disconnect, bounded reconnect, serial command queue and acknowledgement handling.
+- Ack timeouts report `unknown` outcomes. Offline commands fail immediately. Disconnect rejects both in-flight and queued commands.
+- Added `web/state.js` and a phone test page at `web/bench/stage5.html`.
+- Added the daemon `hello` command for protocol/source negotiation.
+- Added Node tests with fake BLE devices and clocks; no browser or npm packages are required.
+- **Bench round 2:** the web framer skips a line that fails to parse or is oversize, reports it through `popErrors()`, and keeps every other line. Before, the first bad line stayed at the front of the buffer and blocked the stream, so the `hello` response never arrived and the connect attempt ended in a handshake failure. The client reports each skipped line through `onProtocolError` and stays connected.
+- The bench page prints the browser user agent and, after a failed connect, a hint to open the Pi's pairing window.
+- `HARDWARE.md` covers the WIP Pages deploy, reusing the existing bond, ten reconnects with no `INVALID_JSON`, and the default-receiver check carried over from Stage 4.
 
 ## Gate
 
-`python3 tests/run_stage.py --stage 4`, then `HARDWARE.md`.
+Run `python3 tests/run_stage.py --stage 5`, then complete the phone checks in `HARDWARE.md` using the bench page. The production UI is rewritten in Stage 6A.

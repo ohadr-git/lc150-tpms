@@ -151,6 +151,43 @@ def tool_version(name):
         return "present, version unavailable"
 
 
+# Per-test limit passed to `node --test --test-timeout`, in milliseconds. A test
+# whose promise never settles (for example a handshake that never completes)
+# then fails on its own instead of holding the whole run until the 300 s
+# subprocess limit. The JS tests use fake clocks, so each finishes in well
+# under a second; raise this only if a real test needs longer.
+NODE_TEST_TIMEOUT_MS = 10000
+
+
+def run_node_tests(patterns):
+    files = []
+    for pattern in patterns:
+        files.extend(sorted(glob.glob(str(REPO / pattern))))
+    if not files:
+        return {"returncode": 1, "stdout": "", "stderr": f"no node test files matched: {patterns}", "files": []}
+    node = shutil.which("node")
+    if not node:
+        return {"returncode": 1, "stdout": "", "stderr": "node not found", "files": files}
+    result = subprocess.run(
+        [node, "--test", f"--test-timeout={NODE_TEST_TIMEOUT_MS}", *files],
+        cwd=REPO,
+        text=True,
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
+    if result.stdout:
+        print(result.stdout)
+    if result.stderr:
+        print(result.stderr, file=sys.stderr)
+    return {
+        "returncode": result.returncode,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+        "files": [str(Path(path).relative_to(REPO)) for path in files],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", required=True, help="Stage identifier from tests/stages.json")
@@ -177,7 +214,16 @@ def main():
 
     tool_errors = [f"required tool missing: {name}" for name, version in tool_results.items() if version is None]
     check_errors = [f"{name}: {error}" for name, errors in check_results.items() for error in errors]
-    passed = result.wasSuccessful() and not tool_errors and not check_errors
+    node_result = run_node_tests(stage["node_tests"]) if stage.get("node_tests") else None
+    node_errors = []
+    if node_result is not None and node_result["returncode"] != 0:
+        node_errors.append(f"node tests failed with exit {node_result['returncode']}")
+    passed = (
+        result.wasSuccessful()
+        and not tool_errors
+        and not check_errors
+        and not node_errors
+    )
 
     evidence = {
         "schema_version": 1,
@@ -188,8 +234,10 @@ def main():
         "tools": tool_results,
         "tests": result.records,
         "tests_run": result.testsRun,
+        "node_tests": node_result,
         "static_checks": check_results,
         "tool_errors": tool_errors,
+        "node_errors": node_errors,
         "passed": passed,
     }
     evidence_dir = REPO / "stage" / "evidence"
@@ -199,7 +247,7 @@ def main():
 
     print(f"\nStage {args.stage}: {'PASS' if passed else 'FAIL'}")
     print(f"Evidence: {evidence_path}")
-    for error in tool_errors + check_errors:
+    for error in tool_errors + check_errors + node_errors:
         print(f"  {error}")
     return 0 if passed else 1
 

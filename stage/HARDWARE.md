@@ -1,57 +1,55 @@
-# Stage 4 hardware gate
+# Stage 5 hardware gate
 
-Bench Pi. Install dir `/opt/lc150-tpms`. Node must be on `PATH` for the automated gate (for example `export PATH=/home/pi/tools/node/bin:$PATH`).
+Bench Pi and target phone. The phone loads `/bench/stage5.html` from the repository's GitHub Pages site.
 
-## 1. Deploy and service health
+## 0. Publish this WIP build to Pages
 
+The `deploy-pages.yml` workflow deploys `main` on push. Before Stage 7C, the phone can reach a WIP web build only through a manual deploy from the WIP branch. **This replaces the live Pages app until the next deploy from `main`.**
+
+1. Allow the WIP branch to deploy to the `github-pages` environment. A 303 response means the policy already exists:
+   ```bash
+   gh api -X POST repos/ohadr-git/lc150-tpms/environments/github-pages/deployment-branch-policies \
+     -f name=wip/staged-r3 -f type=branch
+   ```
+   Record the returned policy `id`; Stage 7C removes it.
+2. Deploy this stage's commit:
+   ```bash
+   gh workflow run deploy-pages.yml --ref wip/staged-r3
+   gh run list --workflow deploy-pages.yml --limit 1
+   ```
+   Wait for the run to succeed, then confirm `/bench/stage5.html` returns HTTP 200.
+
+Undo, at Stage 7C or earlier: re-run `deploy-pages.yml` on `main`, then delete the branch policies for `wip/staged-r3` and the round-2 `wip/staged-r2` (id 69809592):
 ```bash
-sudo ./scripts/deploy.sh --install-dir /opt/lc150-tpms
-sudo python3 tests/hardware/service_health.py --stage 4
+gh workflow run deploy-pages.yml --ref main
+gh api -X DELETE repos/ohadr-git/lc150-tpms/environments/github-pages/deployment-branch-policies/<policy id>
 ```
 
-Expected: exit 0. The check watches the service for 30 s and fails on any restart, a non-running state, or a traceback in the current invocation's journal. This is the check that would have caught the original crash.
+## 1. Pairing
 
-## 2. Stage 3B flag check (bench finding F1)
+The Pi kept one phone bond from round 2. A bonded phone reconnects without a pairing window, so step 1a is only needed for a phone with no bond.
 
-```bash
-sudo python3 tests/hardware/ble_flags_verify.py
-```
+1a. Only if the phone has no bond with the Pi: open a bounded pairing window. While the window is closed BlueZ refuses pairing, and Android repeats the pairing prompt instead of reporting why.
+   ```bash
+   sudo python3 scripts/pair_device.py --seconds 60
+   ```
+1b. Open the bench page in the phone browser. The log's first line shows `browser=`; copy it into the report.
+1c. Tap `CONNECT`. Complete pairing if the phone prompts.
 
-Expected: `"status": "PASS"`, TX has `encrypt-notify`, RX has `encrypt-write`. `UNVERIFIED` means the flags could not be read; record the `reason` and stop.
+To repeat the pairing test from a clean state, remove the bond on the Pi with `bluetoothctl devices Paired` and `bluetoothctl remove <address>`, and forget the device on the phone. Do not record the address.
 
-## 3. Replay through the real config
+## 2. Checks
 
-```bash
-python3 tests/hardware/stage4_verify.py --replay-file tests/fixtures/replay_normal.jsonl
-```
+Each check is pass/fail.
 
-Expected: exit 0, `readings_applied` equals the fixture event count.
+- State reaches `READY`; PING returns `pong`.
+- Telemetry shows `source=none` and `receiver=not_configured`, with no pressures. This is the Stage 4 default-receiver check that could not run in round 2.
+- **First-line check, the round-2 failure:** tap `DISCONNECT`, then `CONNECT`, ten times. Every connect reaches `READY`, and the log shows no `error=INVALID_JSON`.
+- `DISCONNECT` returns to `IDLE` and does not reconnect.
+- Background/resume and a Pi restart produce a reconnect without another device chooser, or a clear tap-to-reconnect state.
+- Moving out of range and back produces a bounded reconnect attempt and no repeated chooser.
+- An unpaired client cannot write; pairing outside the window is rejected.
+- A session of at least 5 minutes produces no protocol errors in the page log.
+- If a second phone is available, connect it while the first is streaming. One `error=INVALID_JSON` on the second phone's first line is allowed (see `docs/PROTOCOL.md`, Notifications); it must still reach `READY`, and the first phone must show no error.
 
-## 4. Restore your profiles (bench finding F4)
-
-Your profiles are in `/home/pi/tpms_config.backup.json`. Inspect first; this prints layouts and sensor counts only:
-
-```bash
-python3 scripts/convert_config.py /home/pi/tpms_config.backup.json
-```
-
-If the status is `ok` or `legacy`, write a converted copy, check it, then install it:
-
-```bash
-python3 scripts/convert_config.py /home/pi/tpms_config.backup.json --write-to /home/pi/tpms_config.v3.json
-python3 scripts/convert_config.py /home/pi/tpms_config.v3.json
-sudo python3 scripts/convert_config.py /home/pi/tpms_config.v3.json --write-to /boot/firmware/tpms_config.json
-sudo python3 scripts/convert_config.py /boot/firmware/tpms_config.json
-sudo systemctl restart lc150-tpms.service
-sudo python3 tests/hardware/service_health.py --stage 4-restored
-```
-
-`/boot/firmware` is mounted read-only. Do not copy into it with `cp`: the `--write-to` save remounts it read-write, writes atomically and remounts it read-only. The second command must report `status: ok` and the same profile count as the converted copy.
-
-The backup itself is never modified. If the status is `invalid`, record the message and keep the example config.
-
-## 5. Default receiver
-
-With no `TPMS_RECEIVER`, telemetry reports `source: "none"` and every tyre `NO_DATA`. The Stage 5 bench page can display this.
-
-Record Pi OS, BlueZ version and pass/fail. Do not record addresses, sensor IDs or config contents.
+Record the `browser=` line, Pi OS, BlueZ version and each pass/fail. Do not record Bluetooth addresses, bonds, IP addresses or packet captures.

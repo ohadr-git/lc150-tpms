@@ -1,0 +1,9 @@
+{
+  "name": "lc150-tpms-wip",
+  "version": "0.0.0-wip",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/js/*.test.js"
+  }
+}

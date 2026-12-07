@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LC150 Stage 5 BLE Test</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0b0e14; color: #fff; margin: 0; padding: 16px; }
+    button { margin: 4px 4px 4px 0; padding: 12px; font-weight: 700; }
+    pre { white-space: pre-wrap; background: #141923; padding: 12px; border-radius: 8px; min-height: 80px; }
+    #state { font-weight: 800; }
+  </style>
+</head>
+<body>
+  <h1>Stage 5 BLE Test</h1>
+  <p>State: <span id="state">IDLE</span></p>
+  <button id="connect">CONNECT</button>
+  <button id="disconnect">DISCONNECT</button>
+  <button id="ping">PING</button>
+  <pre id="log"></pre>
+  <script type="module">
+    import { BleClient } from "../ble-client.js";
+    import { ConnectionState } from "../ble-client.js";
+
+    const log = document.getElementById("log");
+    const state = document.getElementById("state");
+    const append = (line) => {
+      log.textContent += `${new Date().toISOString()} ${line}\n`;
+    };
+    const client = new BleClient({
+      onStateChange: (value, detail) => {
+        state.textContent = value;
+        append(`state=${value} ${JSON.stringify(detail)}`);
+      },
+      onTelemetry: (message) => {
+        append(`telemetry source=${message.source} receiver=${message.receiver_status} ` +
+          Object.entries(message.tires || {}).map(([wheel, tire]) =>
+            `${wheel}:${tire.primary}:${tire.psi ?? "—"}`).join(" "));
+      },
+      onProtocolError: (error) => append(`error=${error.code || error.message}`),
+    });
+
+    document.getElementById("connect").onclick = async () => {
+      const connected = await client.connect({ userInitiated: true });
+      if (!connected) {
+        // The Pi refuses pairing while its pairing window is closed; Android
+        // then repeats the pairing prompt instead of reporting why.
+        append("hint: if the phone keeps asking to pair, open the pairing window on the Pi, then connect again");
+      }
+    };
+    document.getElementById("disconnect").onclick = async () => {
+      await client.disconnect();
+    };
+    document.getElementById("ping").onclick = async () => {
+      try {
+        const result = await client.sendCommand("ping", {});
+        append(`ping=${JSON.stringify(result)}`);
+      } catch (error) {
+        append(`ping failed=${error.code || error.message} outcome=${error.outcome}`);
+      }
+    };
+    if (!navigator.bluetooth) append("Web Bluetooth is unavailable");
+    // Recorded in the bench report; the browser version was missing in round 2.
+    append(`browser=${navigator.userAgent}`);
+    append(`loaded state=${ConnectionState.IDLE}`);
+  </script>
+</body>
+</html>

@@ -1,23 +1,34 @@
-# Stage 4 tests
+# Stage 5 tests
+
+## Automated gate
+
+From the repository root:
 
 ```bash
-python3 tests/run_stage.py --stage 4
+python3 tests/run_stage.py --stage 5
 ```
 
-Expected: exit 0 and `Stage 4: PASS`. Evidence: `stage/evidence/stage-4-results.json`.
+Expected result: exit code 0, `Stage 5: PASS`, and all Node tests passing.
+
+Evidence: `stage/evidence/stage-5-results.json`.
 
 ## Coverage
 
-- Contract tests from Stages 0-3B. The Stage 0 baseline characterization tests no longer gate this stage.
-- Daemon `main()` starts with the default and simulated receivers; telemetry and receiver threads run; the telemetry loop survives a broadcast error. This test fails on the original Stage 4 commit with the bench-reported `NameError`.
-- Monitoring states, thresholds, staleness, receiver fault and replay fixtures.
-- The daemon does not fabricate readings; only receivers produce them.
-- Pairing wizard: binds in wheel order, skips known and repeated IDs, pluggable policy, simulated detect frames, `NOT_SUPPORTED` without simulation, rollback on save failure, cancel.
-- Config schema 3: live-SDR v2 conversion, this project's v2, v1, unversioned, unknown v2 shapes and future versions.
-- `convert_config.py`: summary without sensor IDs, write-to, refusal to overwrite the source.
-- `MOCK-SDR` markers match `docs/MOCK_INVENTORY.md`.
-- Every `#!` script is committed executable. This check runs against git metadata and is skipped inside an extracted zip.
-- No telemetry payload is built while nobody is subscribed, and one is sent once a phone subscribes (`test_stage4_idle_telemetry.py`).
-- `ble_flags_verify.py` has no offline test; it is checked on the Pi in `HARDWARE.md` step 2.
+- All earlier baseline and contract tests.
+- Command encoding, response validation, fragmentation, coalescing, oversize and UTF-8.
+- Listener-before-subscribe and daemon `hello` negotiation.
+- Offline commands, disconnect, reconnect without a new device chooser, and no-permitted-device behavior.
+- Malformed notifications and protocol errors.
+- Node tests run with `--test-timeout` (`NODE_TEST_TIMEOUT_MS` in `tests/run_stage.py`), so a test that never settles fails the gate instead of stalling it.
+- Bench round 2: a truncated first notification line is skipped and `connect()` still reaches `READY` with the `hello` result; a bad line between good ones does not block later responses; a bad line split across chunks, an oversize line, and bad lines followed by good ones in one chunk.
+- Ack timeout with unknown outcome and late-response handling.
+- Write failure recovery, queue limits and rejection of queued work on disconnect.
+- Store update/notification behavior.
 
-On failure: stop and report. Do not apply Stage 5.
+## Isolation
+
+Node tests use fake BLE devices and fake timers. They do not access Bluetooth, the network or a browser.
+
+## Failure handling
+
+Stop. Report the command, exit code and test output. Do not apply Stage 6A.

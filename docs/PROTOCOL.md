@@ -38,6 +38,7 @@ A successful response is cached by command ID for five minutes. Repeating the sa
 | Command | Payload | Effect |
 |---|---|---|
 | `ping` | `{}` | Returns `pong`. |
+| `hello` | `{}` | Returns the protocol version and receiver source. |
 | `profile.select` | `{"id":"prado_150"}` | Activates a profile and resets mode to highway. |
 | `profile.create` | full profile object including `id` | Creates a profile; existing IDs are rejected. |
 | `profile.delete` | `{"id":"..."}` | Deletes a profile except the last one. |
