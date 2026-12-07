@@ -1,40 +1,27 @@
-# Stage 1 hardware gate
+# Stage 2 hardware gate
 
-Bench Pi only. BLE security is not fixed until Stage 3B.
+Bench Pi only. The write test restores the original config bytes in a `finally` block and records only hashes/statuses.
 
-## Install
-
-From the repository root on the Pi:
+## Read-only check
 
 ```bash
-./scripts/deploy.sh
-python3 tests/hardware/stage1_verify.py
+python3 tests/hardware/stage2_verify.py
 ```
 
-Expected result: the verifier exits 0 and writes `stage/evidence/stage-1-pi.json`.
+Expected: `load_status` is `ok` or `legacy`, exit code 0.
 
-The default must leave `lc150-web.service` disabled and no listener on port 8080.
-
-## Optional loopback web check
+## Write/restore check
 
 ```bash
-./scripts/deploy.sh --enable-local-web
-python3 tests/hardware/stage1_verify.py --expect-local-web
+python3 tests/hardware/stage2_verify.py --exercise-writes
 ```
 
-The verifier must confirm `127.0.0.1:8080` responds and no non-loopback listener exists.
+Expected: `passed: true`, a previous generation was created, the saved config reloaded, and `restored_sha256` equals `original_sha256`.
 
-## LAN exposure check
+## Additional checks
 
-From another device on the same network, attempt to open `http://<pi-address>:8080/`. It must fail to connect. Record the result without storing the Pi address in the package.
+1. Reboot the Pi and confirm the daemon starts with the original config.
+2. Confirm a `.previous` file, if present, is not served by any web service.
+3. Record Pi OS and filesystem type. Do not copy the config contents into the evidence package.
 
-## Phone check
-
-1. Open the repository's GitHub Pages PWA on the target phone.
-2. Install/open the PWA.
-3. Connect to `LC150-TPMS` over BLE with the Pi web service disabled.
-4. Confirm telemetry renders and the connection does not depend on the Pi web service.
-
-## Evidence
-
-Record pass/fail, Pi OS version, BlueZ version and phone browser version. Do not record MAC addresses, IP addresses, hostnames, usernames, bonds or keys.
+If the restore fails, stop and recover the original config before continuing.
