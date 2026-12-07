@@ -1,15 +1,15 @@
-# Stage 7A — WIP CI and test deployment
+# Stage 7B — Service identity and config migration
 
 ## Changes
 
-- Added `.github/workflows/wip-tests.yml` for WIP/fix branches and pull requests. It runs the generated-asset check and the full test gate.
-- Reworked `.github/workflows/deploy-pages.yml` to test, build and deploy. A push deploys only `main`. A manual run (`workflow_dispatch`) may deploy another branch, which the bench gates use for `wip/staged-r3`; the `github-pages` environment's deployment branch policies decide which branches can deploy. Every run passes the full test gate and the private-key scan first.
-- **Bench round 2:** the stamped build reaches `app-version.js` as well as `version.json` and the service worker cache name, because `stage_wip_build.py` reuses `build_web.build()`. The phone update path rebuilt in Stage 6B is checked here, the first stage with stamped builds.
-- Added `scripts/stage_wip_build.py` to produce a deterministic WIP artifact with an explicit build number and deployment commit.
-- Pages deployment now uses the generated WIP artifact and scans it for private-key material.
-- Build metadata is written to `build-info.json`, separate from the self-referential version manifest.
-- The build script refuses to write into a non-empty output directory.
+- The daemon runs as a dedicated `lc150-tpms` system user, with supplementary group `bluetooth`. It no longer runs as root.
+- Runtime config moves to `/var/lib/lc150-tpms/tpms_config.json` (mode 0600, owned by the service user). The legacy boot-partition config is imported once and never modified.
+- Added `scripts/migrate_config.py`: refuses an invalid legacy file, never overwrites a valid target, supports `--dry-run`.
+- Added a D-Bus policy (`/etc/dbus-1/system.d/lc150-tpms.conf`) that explicitly allows the service user to send to and receive from `org.bluez`. It grants nothing beyond the defaults: BlueZ 5.82's own `bluetooth.conf` already lets every user send to `org.bluez`, and the dbus 1.16 system policy lets every user receive method calls. It does not restrict other users. Access control is the bond check from Stage 3B.
+- **Bench round 2:** `HARDWARE.md` redeploys a WIP Pages build if needed and repeats the Stage 5 ten-reconnect first-line check with the daemon running as `lc150-tpms`.
+- systemd hardening: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp`, empty capability sets, and an address-family allowlist.
+- Deploy fails closed if the service user cannot read the checkout. Pi OS home directories are often 0700, so install under `/opt/lc150-tpms`.
 
 ## Gate
 
-Run `python3 tests/run_stage.py --stage 7A`, push the WIP branch and confirm the workflow passes, then run the phone update checks in `HARDWARE.md`. The `main` live test is Stage 7C.
+Run `python3 tests/run_stage.py --stage 7B`, then the fail-closed Pi verifier in `HARDWARE.md`. If BlueZ refuses the non-root daemon, stop and report. Do not revert to root as a workaround.

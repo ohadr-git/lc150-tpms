@@ -1,31 +1,25 @@
-# Stage 7A tests
+# Stage 7B tests
 
 ## Automated gate
 
-From the repository root:
-
 ```bash
-python3 tests/run_stage.py --stage 7A
+python3 tests/run_stage.py --stage 7B
 ```
 
-Expected result: exit code 0, `Stage 7A: PASS`, and all Node tests passing.
-
-Evidence: `stage/evidence/stage-7A-results.json`.
+Expected: exit code 0 and `Stage 7B: PASS`. Evidence: `stage/evidence/stage-7B-results.json`.
 
 ## Coverage
 
-- All earlier baseline and contract tests.
-- WIP workflow runs the gate without deploying.
-- Pages workflow: a push deploys only `main`; every job carries the same `main`-or-manual-dispatch guard; deploy needs build and build needs the test gate and artifact scan.
-- A stamped WIP artifact carries the same build in `version.json`, `app-version.js` and the service-worker cache name, and the worker caches `app-version.js`.
-- WIP build versioning and determinism.
-- `build-info.json` is outside the asset hash set.
-- Non-empty output directories are refused without deleting their contents.
+- All earlier tests.
+- Daemon and web units use the configured non-root identity and the hardening directives.
+- D-Bus policy is scoped to the service user and `org.bluez`, with no `own=` grants.
+- Config migration preserves the legacy file, normalizes it, never overwrites a valid target, refuses an invalid legacy file, and writes nothing on `--dry-run`.
+- Deploy contains the user creation, readability preflight, migration and ownership steps.
 
 ## Isolation
 
-Workflow tests are static. Build tests use temporary directories and do not deploy.
+No `useradd`, `systemctl`, D-Bus or `/var/lib` writes. All paths are temporary.
 
 ## Failure handling
 
-Stop. Report the command, exit code and test output. Do not apply Stage 7B.
+Stop and report. Do not apply Stage 7C.
