@@ -1,31 +1,21 @@
-# Stage 3B tests
-
-## Automated gate
-
-From the repository root:
+# Stage 4 tests
 
 ```bash
-python3 tests/run_stage.py --stage 3B
+python3 tests/run_stage.py --stage 4
 ```
 
-Expected result: exit code 0 and `Stage 3B: PASS`.
-
-Evidence: `stage/evidence/stage-3B-results.json`.
+Expected: exit 0 and `Stage 4: PASS`. Evidence: `stage/evidence/stage-4-results.json`.
 
 ## Coverage
 
-- All earlier baseline and contract tests.
-- Pairing-window duration, timeout and close behavior.
-- Paired+bonded authorization and unknown-peer rejection.
-- Agent rejection outside the pairing window.
-- Local control-socket permissions, commands and errors.
-- Encryption flags on RX/TX characteristics.
-- BLE writes rejected when security is uninitialized.
+- Contract tests from Stages 0-3B. The Stage 0 baseline characterization tests no longer gate this stage.
+- Daemon `main()` starts with the default and simulated receivers; telemetry and receiver threads run; the telemetry loop survives a broadcast error. This test fails on the original Stage 4 commit with the bench-reported `NameError`.
+- Monitoring states, thresholds, staleness, receiver fault and replay fixtures.
+- The daemon does not fabricate readings; only receivers produce them.
+- Pairing wizard: binds in wheel order, skips known and repeated IDs, pluggable policy, simulated detect frames, `NOT_SUPPORTED` without simulation, rollback on save failure, cancel.
+- Config schema 3: live-SDR v2 conversion, this project's v2, v1, unversioned, unknown v2 shapes and future versions.
+- `convert_config.py`: summary without sensor IDs, write-to, refusal to overwrite the source.
+- `MOCK-SDR` markers match `docs/MOCK_INVENTORY.md`.
+- Every `#!` script is committed executable. This check runs against git metadata and is skipped inside an extracted zip.
 
-## Isolation
-
-No real Bluetooth adapter, bond store or network is used. BlueZ is represented by injected fakes. Hardware behavior is covered separately.
-
-## Failure handling
-
-Stop. Report the command, exit code and test output. Do not apply Stage 4.
+On failure: stop and report. Do not apply Stage 5.

@@ -44,9 +44,13 @@ A successful response is cached by command ID for five minutes. Repeating the sa
 | `profile.thresholds` | `{"id":"...","thresholds":{...}}` | Updates and validates thresholds. |
 | `profile.rotate` | `{"id":"...","swap_map":{"FL":"RL"}}` | Remaps sensors and validates the resulting layout. |
 | `profile.bind` | `{"id":"...","wheel":"FL","sensor_id":"04D3C1"}` | Binds a sensor ID to a wheel. |
-| `profile.wizard_start` | `{"id":"..."}` | Starts the simulated pairing wizard. |
-| `wizard.cancel` | `{}` | Returns to monitor state. |
-| `wizard.simulate` | `{}` | Advances the simulated wizard. |
+| `profile.wizard_start` | `{"id":"..."}` | Starts the pairing wizard for a profile. Returns the learn policy name. |
+| `wizard.cancel` | `{}` | Cancels the wizard and returns to monitor state. |
+| `wizard.request_detect` | `{}` | Asks the receiver for a detect frame. Only the simulated receiver supports it; others return `NOT_SUPPORTED`. |
+
+The wizard binds sensors from receiver readings, one wheel at a time, using a pluggable learn policy. `wizard.request_detect` does not bind anything itself; progress arrives in telemetry. When the last wheel is bound the result is validated and saved; a failure is reported as `wizard_error` in the next monitor payload (`INVALID_RESULT: ...` or `SAVE_FAILED`).
+
+Wizard payloads include `wizard_policy` and `detect_supported`. Monitor payloads include `wizard_error` (null when none).
 | `mode.toggle` | `{}` | Toggles highway/off-road when allowed. |
 
 ## Persistence
@@ -59,4 +63,16 @@ Telemetry and responses are separate messages. Telemetry is coalesced to the new
 
 ## Compatibility
 
-The Python `handle_incoming_command()` function remains for baseline characterization tests. BLE writes use the versioned protocol above. The old web UI is not a supported Stage 3A client.
+The Python `handle_incoming_command()` function remains for the Stage 0-3B characterization tests. From Stage 4 the old `SIM:*` commands are not accepted. BLE writes use the versioned protocol above. The old web UI is not a supported client from Stage 3A.
+## Stage 4 monitoring fields
+
+Monitor payloads include:
+
+- `source`: `none`, `simulated` or `replay`. `live` is reserved.
+- `simulated`: true only for simulated data.
+- `receiver_status`: receiver health such as `not_configured`, `running`, `finished` or `fault`.
+- `tires.<wheel>.reasons`: all applicable reasons.
+- `tires.<wheel>.primary`: the highest-priority reason.
+- `tires.<wheel>.last_seen_sec`: seconds since the reading arrived, or null.
+
+Reason codes are `OK`, `CHECK_PRESSURE`, `HIGH_TEMPERATURE`, `LOW_PRESSURE`, `UNPAIRED`, `STALE`, `NO_DATA` and `RECEIVER_FAULT`. Simulated and replayed values must be labeled as such by the client.
