@@ -210,8 +210,4 @@ def parse_legacy_command(command):
             return name, payload
     if command == "WIZARD:CANCEL":
         return "wizard.cancel", {}
-    if command == "SIM:DEFLATE_STEP":
-        return "wizard.simulate", {}
-    if command == "SIM:TOGGLE_MODE":
-        return "mode.toggle", {}
     raise ProtocolError("UNKNOWN_COMMAND", f"unknown command: {command[:40]}")
