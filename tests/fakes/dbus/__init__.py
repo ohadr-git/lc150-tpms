@@ -72,6 +72,14 @@ def Boolean(value):
     return bool(value)
 
 
+def UInt32(value):
+    return int(value)
+
+
+def UInt16(value):
+    return int(value)
+
+
 def ObjectPath(value):
     return str(value)
 

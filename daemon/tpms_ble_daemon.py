@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, sys, time, json, random, logging, threading, copy
+import os, sys, time, json, math, random, logging, threading, copy
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 
@@ -17,6 +17,7 @@ try:
         success_response,
     )
     from tpms_transport import NotificationSender, TransportBusy
+    from tpms_security import SecurityController
 except ImportError:
     from daemon.tpms_config import ConfigError, ConfigStore, default_config, validate_config
     from daemon.tpms_protocol import (
@@ -31,6 +32,7 @@ except ImportError:
         success_response,
     )
     from daemon.tpms_transport import NotificationSender, TransportBusy
+    from daemon.tpms_security import SecurityController
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 MOCK_MODE = True
@@ -62,6 +64,7 @@ wizard_bonded = {}
 tx_characteristic = None
 notification_sender = None
 idempotency_cache = IdempotencyCache()
+security_controller = None
 
 DEFAULT_CONFIG = default_config()
 config_store = None
@@ -155,7 +158,7 @@ class Characteristic(dbus.service.Object):
 
 class UartTxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
-        super().__init__(bus, index, UART_TX_UUID, ['notify'], service)
+        super().__init__(bus, index, UART_TX_UUID, ['notify', 'encrypt-notify'], service)
     @dbus.service.method(GATT_CHRC_IFACE)
     def StartNotify(self):
         # BlueZ calls this once for every phone that enables notifications.
@@ -185,12 +188,23 @@ class UartTxCharacteristic(Characteristic):
 
 class UartRxCharacteristic(Characteristic):
     def __init__(self, bus, index, service):
-        super().__init__(bus, index, UART_RX_UUID, ['write', 'write-without-response'], service)
-        self.framer = CommandFramer()
+        super().__init__(
+            bus,
+            index,
+            UART_RX_UUID,
+            ['write', 'write-without-response', 'encrypt-write'],
+            service,
+        )
+        self.framers = {}
     @dbus.service.method(GATT_CHRC_IFACE, in_signature='aya{sv}')
     def WriteValue(self, value, options):
+        device_path = options.get("device") if hasattr(options, "get") else None
+        if security_controller is None or not security_controller.authorize_device(device_path):
+            logging.warning("Rejected BLE write from an unpaired or unknown device")
+            return
         try:
-            handle_protocol_frame(bytes(value), self.framer)
+            framer = self.framers.setdefault(str(device_path), CommandFramer())
+            handle_protocol_frame(bytes(value), framer)
         except Exception as error:
             logging.error("BLE cmd execution err: %s", error)
 
@@ -224,18 +238,89 @@ class BleApplication(dbus.service.Object):
         return res
 
 class BleAdvertisement(dbus.service.Object):
-    def __init__(self, bus, index):
+    def __init__(self, bus, index, clock=time.monotonic):
         self.path, self.bus, self.ad_type, self.service_uuids, self.local_name = f"/org/bluez/advertisement{index}", bus, "peripheral", [UART_SVC_UUID], "LC150-TPMS"
+        self.clock = clock
+        # Monotonic deadline of the current discoverable period, or None.
+        self.discoverable_until = None
         super().__init__(bus, self.path)
     def get_path(self): return dbus.ObjectPath(self.path)
+    def discoverable_seconds(self):
+        """Whole seconds left in the discoverable period, or 0 when not discoverable."""
+        if self.discoverable_until is None:
+            return 0
+        return max(0, int(math.ceil(self.discoverable_until - self.clock())))
     def get_properties(self):
-        return {LE_ADVERTISEMENT_IFACE: {'Type': self.ad_type, 'ServiceUUIDs': dbus.Array(self.service_uuids, signature='s'), 'LocalName': dbus.String(self.local_name)}}
+        properties = {'Type': self.ad_type, 'ServiceUUIDs': dbus.Array(self.service_uuids, signature='s'), 'LocalName': dbus.String(self.local_name)}
+        remaining = self.discoverable_seconds()
+        if remaining > 0:
+            # BlueZ adds the LE General Discoverable flag and clears it itself
+            # when DiscoverableTimeout ends (src/advertising.c).
+            properties['Discoverable'] = dbus.Boolean(True)
+            properties['DiscoverableTimeout'] = dbus.UInt16(remaining)
+        return {LE_ADVERTISEMENT_IFACE: properties}
     @dbus.service.method(DBUS_PROP_IFACE, in_signature='s', out_signature='a{sv}')
     def GetAll(self, interface):
         if interface != LE_ADVERTISEMENT_IFACE: raise dbus.exceptions.DBusException('org.freedesktop.DBus.Error.InvalidArgs')
         return self.get_properties()[LE_ADVERTISEMENT_IFACE]
     @dbus.service.method(LE_ADVERTISEMENT_IFACE, in_signature='', out_signature='')
     def Release(self): pass
+
+
+class AdvertisementController:
+    """Owns the registration of the one LE advertisement.
+
+    BlueZ reads LEAdvertisement1 properties when the advertisement is
+    registered, so a change in discoverability is applied by unregistering the
+    same object and registering it again. Both calls are asynchronous, so the
+    control-socket thread that opens a pairing window never blocks on BlueZ.
+    Before register() has run, set/clear only record the state.
+    """
+
+    def __init__(self, manager, advertisement):
+        self.manager = manager
+        self.advertisement = advertisement
+        self.lock = threading.Lock()
+        self.registered = False
+
+    def register(self):
+        with self.lock:
+            self.registered = True
+        self._register()
+
+    def _register(self):
+        self.manager.RegisterAdvertisement(
+            self.advertisement.get_path(),
+            {},
+            reply_handler=lambda: logging.info("BLE Advertising Active"),
+            error_handler=lambda error: logging.error(f"Ad Error: {error}"),
+        )
+
+    def _reregister(self):
+        with self.lock:
+            if not self.registered:
+                return
+
+        def unregistered(error=None):
+            if error is not None:
+                logging.warning("Advertisement unregister failed: %s", error)
+            self._register()
+
+        self.manager.UnregisterAdvertisement(
+            self.advertisement.get_path(),
+            reply_handler=unregistered,
+            error_handler=unregistered,
+        )
+
+    def set_discoverable(self, seconds):
+        self.advertisement.discoverable_until = self.advertisement.clock() + seconds
+        self._reregister()
+
+    def clear_discoverable(self):
+        was_discoverable = self.advertisement.discoverable_seconds() > 0
+        self.advertisement.discoverable_until = None
+        if was_discoverable:
+            self._reregister()
 
 def _require_profile(profile_id):
     if not isinstance(profile_id, str) or profile_id not in config_data.get("profiles", {}):
@@ -643,6 +728,7 @@ def mock_telemetry_loop():
         broadcast_telemetry()
 
 def main():
+    global security_controller
     load_config()
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     # dbus-python documents this as required before a second thread starts.
@@ -655,9 +741,20 @@ def main():
     service_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), GATT_MANAGER_IFACE)
     ad_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter_path), LE_ADVERTISING_MANAGER_IFACE)
     app, ad = BleApplication(bus), BleAdvertisement(bus, 0)
+    advertising = AdvertisementController(ad_manager, ad)
+
+    security_controller = SecurityController.from_bus(
+        bus,
+        adapter_path,
+        os.environ.get("TPMS_CONTROL_SOCKET", "/run/lc150-tpms/control.sock"),
+        advertising=advertising,
+    )
+    security_controller.start()
+    logging.info("BLE pairing is closed; use the local pairing command to open a window")
+
     start_notification_sender()
     service_manager.RegisterApplication(app.get_path(), {}, reply_handler=lambda: None, error_handler=lambda e: logging.error(f"GATT Error: {e}"))
-    ad_manager.RegisterAdvertisement(ad.get_path(), {}, reply_handler=lambda: logging.info("BLE Advertising Active"), error_handler=lambda e: logging.error(f"Ad Error: {e}"))
+    advertising.register()
 
     threading.Thread(target=mock_telemetry_loop, daemon=True).start()
     logging.info("Daemon ready with profile-quarantined sensor allowlist")
