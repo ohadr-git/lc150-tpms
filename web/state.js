@@ -21,6 +21,7 @@ export function initialAppState() {
   return {
     connection: "IDLE",
     telemetry: null,
+    telemetryStale: true,
     lastTelemetryAt: null,
     protocolInfo: null,
     pendingCommands: 0,

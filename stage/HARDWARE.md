@@ -1,64 +1,71 @@
-# Stage 5 hardware gate
+# Stage 6A hardware gate
 
-Bench Pi and target phone. The phone loads `/bench/stage5.html` from the repository's GitHub Pages site.
+Bench Pi and target phone. The phone loads the app from the repository's GitHub Pages site. The default receiver is `none`.
 
-## 0. Publish this WIP build to Pages
+## Publish this WIP build to Pages
 
-The `deploy-pages.yml` workflow deploys `main` on push. Before Stage 7C, the phone can reach a WIP web build only through a manual deploy. `gh workflow run --ref <branch>` deploys the head of that branch, so each stage is deployed from its own branch pointing at exactly that stage's commit; deploying from `wip/staged-r4` would publish Stage 7C. **Each deploy replaces the live Pages app until the next deploy from `main`.**
+Until Stage 7C publishes to `main`, Pages serves a WIP build only after a manual deploy. Deploy from this stage's own branch, never from `wip/staged-r4`, whose head is Stage 7C. The Stage 5 gate added the `wip/r4-stage-*` branch policy; if it is missing, add it as in the Stage 5 `HARDWARE.md` step 0.
 
-With `C` the Stage 5 commit from `MANIFEST.json`:
-
-1. Once per round, before the first deploy, allow the per-stage branches to deploy to the `github-pages` environment. A 303 response means the policy already exists:
-   ```bash
-   gh api -X POST repos/ohadr-git/lc150-tpms/environments/github-pages/deployment-branch-policies \
-     -f name='wip/r4-stage-*' -f type=branch
-   ```
-   Record the returned policy `id`; `MAIN_LIVE_TEST.md` section 5 removes it. Do not add a policy for `wip/staged-r4`.
-2. Push this stage's commit to its own branch and deploy it:
-   ```bash
-   git push origin C:refs/heads/wip/r4-stage-5
-   gh workflow run deploy-pages.yml --ref wip/r4-stage-5
-   gh run list --workflow deploy-pages.yml --limit 1 --json databaseId,headSha,status,conclusion
-   ```
-   Pass: the run succeeds and its `headSha` equals `C`. Then confirm `/bench/stage5.html` returns HTTP 200.
-
-Undo is in `MAIN_LIVE_TEST.md` section 5: deploy `main` again, delete the branch policies, and ask the owner before deleting the stage branches.
-
-## 0a. The installed config fits the round-4 caps
-
-Round 4 limits a config to 12 profiles and names of at most 24 characters. Before restarting the daemon on this stage, check the installed config. This prints layouts and counts only:
+With `C` the Stage 6A commit from `MANIFEST.json`:
 
 ```bash
-sudo python3 scripts/convert_config.py /boot/firmware/tpms_config.json
+git push origin C:refs/heads/wip/r4-stage-6A
+gh workflow run deploy-pages.yml --ref wip/r4-stage-6A
+gh run list --workflow deploy-pages.yml --limit 1 --json databaseId,headSha,status,conclusion
 ```
 
-Pass: `status` is `ok` or `legacy`. If it is `invalid` because of the caps, stop and report the message; the owner decides which profiles or names to change.
+Pass: the run succeeds and its `headSha` equals `C`. This replaces the live Pages app until the next deploy from `main`.
 
-## 1. Pairing
+Before the checks, record the phone browser name and version from the browser's About page. Round 2 did not record it.
 
-The Pi kept one phone bond from round 2. A bonded phone reconnects without a pairing window, so step 1a is only needed for a phone with no bond.
+After deploying, run `sudo python3 tests/hardware/service_health.py --stage 6A` and require exit 0.
 
-1a. Only if the phone has no bond with the Pi: open a bounded pairing window. While the window is closed BlueZ refuses pairing, and Android repeats the pairing prompt instead of reporting why.
-   ```bash
-   sudo python3 scripts/pair_device.py --seconds 60
-   ```
-1b. Open the bench page in the phone browser. The log's first line shows `browser=`; copy it into the report.
-1c. Tap `CONNECT`. Complete pairing if the phone prompts.
+To run the simulated-source checks below, enable the simulator with a systemd drop-in, and remove it afterwards:
 
-To repeat the pairing test from a clean state, remove the bond on the Pi with `bluetoothctl devices Paired` and `bluetoothctl remove <address>`, and forget the device on the phone. Do not record the address.
+```bash
+sudo mkdir -p /etc/systemd/system/lc150-tpms.service.d
+printf '[Service]\nEnvironment=TPMS_RECEIVER=simulated\n' | sudo tee /etc/systemd/system/lc150-tpms.service.d/simulated.conf
+sudo systemctl daemon-reload && sudo systemctl restart lc150-tpms.service
+# ... run the simulated checks ...
+sudo rm /etc/systemd/system/lc150-tpms.service.d/simulated.conf
+sudo systemctl daemon-reload && sudo systemctl restart lc150-tpms.service
+```
 
-## 2. Checks
+## Pairing wizard
 
-Each check is pass/fail.
+- With source `none`: start the wizard. The detect button is hidden and the hint says "Waiting for sensor…". Cancel works.
+- With source `simulated`: start the wizard on a 2-wheel profile. Tap the detect button once per wheel. Each tap binds the next wheel; after the last one the wizard closes and the hub shows the new sensor IDs.
+- With source `simulated`: ongoing telemetry from already-paired sensors must not advance the wizard.
 
-- State reaches `READY`; PING returns `pong`.
-- Telemetry shows `source=none` and `receiver=not_configured`, with no pressures. This is the Stage 4 default-receiver check that could not run in round 2.
-- **First-line check, the round-2 failure:** tap `DISCONNECT`, then `CONNECT`, ten times. Every connect reaches `READY`, and the log shows no `error=INVALID_JSON`.
-- `DISCONNECT` returns to `IDLE` and does not reconnect.
-- Background/resume and a Pi restart produce a reconnect without another device chooser, or a clear tap-to-reconnect state.
-- Moving out of range and back produces a bounded reconnect attempt and no repeated chooser.
-- An unpaired client cannot write; pairing outside the window is rejected.
-- A session of at least 5 minutes produces no protocol errors in the page log.
-- If a second phone is available, connect it while the first is streaming. One `error=INVALID_JSON` on the second phone's first line is allowed (see `docs/PROTOCOL.md`, Notifications); it must still reach `READY`, and the first phone must show no error.
+## Connection and alerts
 
-Record the `browser=` line, Pi OS, BlueZ version and each pass/fail. Do not record Bluetooth addresses, bonds, IP addresses or packet captures.
+- Connect and confirm `LIVE` appears only after the handshake.
+- With no receiver, every tire shows `NO DATA`; no pressure value is fabricated.
+- Disconnect and confirm the badge leaves `LIVE` immediately.
+- If simulation or replay is enabled, a persistent SIMULATED/REPLAY badge is visible and values are not presented as live.
+
+## Profiles
+
+- Create a profile with a name that collides with an existing one. Confirm the new ID is suffixed and no profile is overwritten.
+- Create a profile while the Pi is offline. Confirm no success message appears.
+- Open a new profile immediately after creation. Confirm the hub loads its thresholds without requiring a close/reopen.
+- Activate, edit thresholds, rotate and manually bind a sensor. Confirm each reports success only after acknowledgement.
+- Enter an invalid sensor ID and confirm it is rejected before sending. A 7-character ID and a `0x` prefix are accepted.
+- Delete a profile; confirm the last profile cannot be deleted.
+
+## Rotations
+
+- On a 4-wheel profile, confirm no spare rotation is offered.
+- On a 5-wheel profile, run all three rotations and confirm the sensor map remains valid.
+- On motorcycle/trailer profiles, confirm no rotation pattern is offered.
+
+## Forms and units
+
+- Edit thresholds, then let telemetry refresh. Confirm the dirty values are not overwritten.
+- Set the low alarm above the check warning. Confirm the form refuses before sending. Set low 33, check 34, target 35 and save: confirm it is saved and shown again after reopening the hub.
+- Open the profile list, then change a profile from a second session or by activating another profile. Confirm the list updates without closing it.
+- Config banner: with the normal config, no banner is shown under the header. The banner text for each fault status is covered by the automated tests; do not damage the live config to see it on the phone.
+- Save thresholds offline. Confirm no `SAVED`/success message and values remain for retry.
+- Change PSI/BAR/kPa and °C/°F. Confirm the selector matches the stored unit after reopening and values convert.
+
+Record phone browser version, Pi OS, BlueZ version and pass/fail. Do not record device identifiers.

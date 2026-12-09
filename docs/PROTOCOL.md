@@ -14,6 +14,7 @@ Every message in both directions carries `"v": 2`. A client rejects any message 
 | Error text in a response or `wizard_error` | 120 characters | Longer text is cut. |
 | Profiles in a config | 12 | Config validation. |
 | Profile name | 24 characters (Unicode code points) | Config validation. |
+| Pressure value (threshold or reading) | 0 to 50 psi | Config validation and the profile form for thresholds; receiver and replay validation for readings. A reading outside the range is ignored as invalid. |
 
 The constants are `PROTOCOL_VERSION`, `MAX_COMMAND_BYTES` and `MAX_NOTIFICATION_BYTES` in both `daemon/tpms_protocol.py` and `web/protocol.js`, `MAX_ERROR_MESSAGE_CHARS` in `daemon/tpms_protocol.py`, and `MAX_PROFILES` and `MAX_PROFILE_NAME_CHARS` in `daemon/tpms_config.py`. `tests/contract/test_stage5_contract.py` checks that both sides agree, builds the largest config the caps allow, and checks that every message kind fits and that the longest reply wait fits the client's timeouts.
 

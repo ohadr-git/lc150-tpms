@@ -1,23 +1,27 @@
-# Stage 5 — Web BLE client
+# Stage 6A — Web UI correctness
 
 ## Changes
 
-- Added `web/protocol.js`: versioned command encoding, response validation, bounded newline framing and UTF-8 handling.
-- Added `web/ble-client.js`: injectable Web Bluetooth adapter, explicit connection state machine, listener-before-subscribe, real disconnect, bounded reconnect, serial command queue and acknowledgement handling.
-- Ack timeouts report `unknown` outcomes. Offline commands fail immediately. Disconnect rejects both in-flight and queued commands.
-- Added `web/state.js` and a phone test page at `web/bench/stage5.html`.
-- Added the daemon `hello` command for protocol/source negotiation.
-- Added Node tests with fake BLE devices and clocks; no browser or npm packages are required.
-- **Bench round 2:** the web framer skips a line that fails to parse or is oversize, reports it through `popErrors()`, and keeps every other line. Before, the first bad line stayed at the front of the buffer and blocked the stream, so the `hello` response never arrived and the connect attempt ended in a handshake failure. The client reports each skipped line through `onProtocolError` and stays connected.
-- The bench page prints the browser user agent and, after a failed connect, a hint to open the Pi's pairing window.
-- `HARDWARE.md` covers the WIP Pages deploy, reusing the existing bond, ten reconnects with no `INVALID_JSON`, and the default-receiver check carried over from Stage 4.
-- **Round 4 (bench round 3 failed here with every telemetry line rejected as `UNSUPPORTED_VERSION`):**
-  - Telemetry carries `v` like every other message. All daemon messages go through `send_payload()`, which refuses any message longer than the client accepts. The unused raw-text send path is removed.
-  - Protocol version 2. Periodic telemetry no longer lists every profile; `profile.list` and `profile.get` return them. Telemetry size now depends on the active profile only.
-  - Separate limits: commands 4096 bytes, daemon messages 8192 bytes. Config caps: 12 profiles, names of at most 24 characters, asset names of at most 64. Error text sent to the phone is cut to 120 characters. Threshold fields this version does not know stay in the config but are not sent. A non-numeric signal strength or battery value is stored as unavailable.
-  - `tests/contract/test_stage5_contract.py` runs real daemon messages through the real web client (`tests/js/contract-check.mjs`), checks the shared constants, builds the largest allowed config, and checks that the longest reply wait fits the client's timeouts.
-  - Pages deploys for phone checks use one branch per stage.
+- Replaced the production page with a module-based UI driven by `BleClient`.
+- Added `web/ui-model.js` for profile IDs, layouts, rotations, units, thresholds and alert labels.
+- Added in-place tire-card rendering; telemetry no longer rebuilds the grid every two seconds.
+- Added explicit no-receiver, simulated, replay, stale, receiver-fault and alert presentations.
+- Profile creation waits for acknowledgement and collision-free IDs.
+- Rotation options are layout-aware; 4-wheel profiles cannot use spare rotation.
+- Manual sensor binding validates 6-8 hex IDs with an optional `0x` prefix, matching the daemon.
+- The pairing wizard waits for receiver-detected sensors. The detect button appears only when the daemon reports `detect_supported` (simulated source) and sends `wizard.request_detect`. Pairing failures are shown from `wizard_error`.
+- Threshold forms track dirty state and only report saved after acknowledgement.
+- Off-road mode is rejected for profiles with `offroad_enabled: false`.
+- Unit selectors initialize from stored values and re-render immediately.
+- **Bench round 2:** `HARDWARE.md` adds the WIP Pages deploy and requires recording the browser version.
+- **Round 4:**
+  - The profile list and hub read profiles with `profile.list` and `profile.get` (protocol v2 telemetry has no profile list), and read them again when `config_revision` changes. A dirty threshold form is not overwritten.
+  - A banner shows when the daemon is not running on the saved config (`config_status` other than `ok` or `legacy`).
+  - An alert code the UI does not know is shown as a warning, not as OK.
+  - The hub edits the check threshold too and validates the resulting set with the daemon's own rules (`validateThresholds`). The old form allowed a low alarm between 90% of target and target, then set the check value to 90% of target behind the user's back, so the daemon refused the save.
+  - New-profile threshold defaults stay in `createProfilePayload`; a test checks that every layout's defaults pass the daemon.
+  - Pages deploys for phone checks use the per-stage branch `wip/r4-stage-6A`.
 
 ## Gate
 
-Run `python3 tests/run_stage.py --stage 5`, then complete the phone checks in `HARDWARE.md` using the bench page. The production UI is rewritten in Stage 6A.
+Run `python3 tests/run_stage.py --stage 6A`, then complete the phone UI checklist in `HARDWARE.md`.

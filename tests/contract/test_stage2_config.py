@@ -136,6 +136,7 @@ class Stage2ConfigTests(unittest.TestCase):
         cases = (
             ("target_psi", 50.1),
             ("target_psi", -0.1),
+            ("offroad_target_psi", 50.1),
             ("temp_warn_c", 501.0),
             ("temp_warn_c", -101.0),
         )

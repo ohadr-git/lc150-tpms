@@ -14,8 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:
+    from .tpms_config import PRESSURE_MAX_PSI, PRESSURE_MIN_PSI
     from .tpms_state import BATTERY_STATES
 except ImportError:
+    from tpms_config import PRESSURE_MAX_PSI, PRESSURE_MIN_PSI
     from tpms_state import BATTERY_STATES
 
 SENSOR_ID_PATTERN = re.compile(r"^[0-9A-F]{6,8}$")
@@ -80,7 +82,7 @@ class ReplayFixture:
                 if not isinstance(sensor_id, str) or not SENSOR_ID_PATTERN.fullmatch(sensor_id.upper()):
                     raise ReceiverError(f"line {line_number}: invalid sensor_id")
                 psi = record["psi"]
-                if not _number(psi) or psi < 0:
+                if not _number(psi) or not PRESSURE_MIN_PSI <= psi <= PRESSURE_MAX_PSI:
                     raise ReceiverError(f"line {line_number}: invalid psi")
                 temp_c = record.get("temp_c")
                 if temp_c is not None and not _number(temp_c):

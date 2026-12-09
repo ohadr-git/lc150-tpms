@@ -2,6 +2,11 @@
 
 import math
 
+try:
+    from .tpms_config import PRESSURE_MAX_PSI, PRESSURE_MIN_PSI
+except ImportError:
+    from tpms_config import PRESSURE_MAX_PSI, PRESSURE_MIN_PSI
+
 # The only battery values the system carries, from receiver to phone. A
 # receiver that reports anything else is recorded as unavailable (None).
 BATTERY_STATES = frozenset({"OK", "LOW"})
@@ -120,7 +125,12 @@ def apply_reading(tires, config, sensor_id, psi, temp_c=None, rssi=None, battery
     if not isinstance(sensor_id, str):
         return False
     normalized_id = sensor_id.upper()
-    if not isinstance(psi, (int, float)) or isinstance(psi, bool) or not math.isfinite(psi) or psi < 0:
+    if (
+        not isinstance(psi, (int, float))
+        or isinstance(psi, bool)
+        or not math.isfinite(psi)
+        or not PRESSURE_MIN_PSI <= psi <= PRESSURE_MAX_PSI
+    ):
         return False
     if temp_c is not None and (
         not isinstance(temp_c, (int, float)) or isinstance(temp_c, bool) or not math.isfinite(temp_c)

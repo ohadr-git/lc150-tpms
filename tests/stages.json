@@ -126,10 +126,28 @@
         "metadata_identity",
         "no_private_key_material"
       ]
+    },
+    "6A": {
+      "name": "Web UI correctness",
+      "baseline_tests": [],
+      "contract_tests": [
+        "tests/contract/test_*.py"
+      ],
+      "node_tests": [
+        "tests/js/*.test.js"
+      ],
+      "required_tools": [
+        "python3",
+        "node"
+      ],
+      "static_checks": [
+        "version_manifest",
+        "metadata_identity",
+        "no_private_key_material"
+      ]
     }
   },
   "planned_stages": [
-    "6A",
     "6B",
     "7A",
     "7B",

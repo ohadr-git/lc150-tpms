@@ -60,6 +60,7 @@ class Stage4ReceiverTests(unittest.TestCase):
         bad_cases = [
             [{"offset": 0.0, "sensor_id": "XYZ", "psi": 35.0}],
             [{"offset": 0.0, "sensor_id": "04D3C1", "psi": -1.0}],
+            [{"offset": 0.0, "sensor_id": "04D3C1", "psi": 50.1}],
             [{"offset": 1.0, "sensor_id": "04D3C1", "psi": 35.0},
              {"offset": 0.5, "sensor_id": "04D3C2", "psi": 35.0}],
             [{"offset": 0.0, "sensor_id": "04D3C1"}],

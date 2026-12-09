@@ -1,0 +1,40 @@
+{
+  "description": "Threshold sets checked by both the daemon validator (tests/contract/test_stage6a_parity.py, through validate_config) and the web validator (tests/js/thresholds.test.js, validateThresholds). Each case is the base set with 'set' applied and 'remove' keys deleted. Both validators must agree with 'valid'.",
+  "base": {
+    "target_psi": 35.0,
+    "highway_check_psi": 31.0,
+    "highway_low_psi": 28.0,
+    "offroad_enabled": true,
+    "offroad_target_psi": 18.0,
+    "offroad_enter_psi": 24.0,
+    "offroad_exit_psi": 29.0,
+    "trail_min_safe_psi": 12.0,
+    "trail_max_delta": 5.0,
+    "temp_warn_c": 75.0
+  },
+  "cases": [
+    {"name": "base set", "set": {}, "valid": true},
+    {"name": "low equal to check and target", "set": {"highway_low_psi": 35.0, "highway_check_psi": 35.0}, "valid": true},
+    {"name": "low above check", "set": {"highway_low_psi": 33.0, "highway_check_psi": 31.5}, "valid": false},
+    {"name": "check above target", "set": {"highway_check_psi": 36.0}, "valid": false},
+    {"name": "negative low", "set": {"highway_low_psi": -1.0}, "valid": false},
+    {"name": "zero target", "set": {"target_psi": 0.0, "highway_check_psi": 0.0, "highway_low_psi": 0.0}, "valid": false},
+    {"name": "target as a string", "set": {"target_psi": "35"}, "valid": false},
+    {"name": "target as a boolean", "set": {"target_psi": true}, "valid": false},
+    {"name": "missing check", "set": {}, "remove": ["highway_check_psi"], "valid": false},
+    {"name": "off-road floor above off-road target", "set": {"trail_min_safe_psi": 19.0}, "valid": false},
+    {"name": "off-road target above exit", "set": {"offroad_target_psi": 30.0}, "valid": false},
+    {"name": "off-road floor of zero", "set": {"trail_min_safe_psi": 0.0}, "valid": false},
+    {"name": "negative off-road enter", "set": {"offroad_enter_psi": -1.0}, "valid": false},
+    {"name": "negative trail delta", "set": {"trail_max_delta": -1.0}, "valid": false},
+    {"name": "negative off-road value while disabled is rejected", "set": {"offroad_enabled": false, "offroad_target_psi": 0.0, "trail_min_safe_psi": 0.0, "offroad_exit_psi": 0.0, "offroad_enter_psi": -1.0}, "valid": false},
+    {"name": "zero placeholders in disabled off-road fields", "set": {"offroad_enabled": false, "offroad_target_psi": 0.0, "trail_min_safe_psi": 0.0, "offroad_exit_psi": 0.0, "offroad_enter_psi": 0.0, "trail_max_delta": 0.0}, "valid": true},
+    {"name": "off-road enabled as a string", "set": {"offroad_enabled": "yes"}, "valid": false},
+    {"name": "temperature warning as a string", "set": {"temp_warn_c": "75"}, "valid": false},
+    {"name": "target above the pressure bound", "set": {"target_psi": 51.0, "highway_check_psi": 31.0, "highway_low_psi": 28.0}, "valid": false},
+    {"name": "off-road target above the pressure bound", "set": {"offroad_target_psi": 51.0}, "valid": false},
+    {"name": "pressure values at the upper bound", "set": {"target_psi": 50.0, "highway_check_psi": 45.0, "highway_low_psi": 40.0, "offroad_target_psi": 45.0, "offroad_enter_psi": 45.0, "offroad_exit_psi": 45.0, "trail_min_safe_psi": 45.0, "trail_max_delta": 45.0}, "valid": true},
+    {"name": "temperature warning above the temperature bound", "set": {"temp_warn_c": 501.0}, "valid": false},
+    {"name": "temperature warning below the temperature bound", "set": {"temp_warn_c": -101.0}, "valid": false}
+  ]
+}

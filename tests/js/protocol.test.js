@@ -10,6 +10,7 @@ import {
   parseLine,
   splitCommandWrites,
 } from "../../web/protocol.js";
+import { createProfilePayload } from "../../web/ui-model.js";
 
 const encoder = new TextEncoder();
 
@@ -139,4 +140,24 @@ test("splitCommandWrites keeps every byte in pieces of at most MAX_WRITE_BYTES",
 test("a short command is one write", () => {
   const bytes = encodeCommand("c", "ping", {});
   assert.equal(splitCommandWrites(bytes).length, 1);
+});
+
+test("the largest profile the UI can create fits the command limit in 512-byte writes", () => {
+  const payload = createProfilePayload({
+    id: "new_profile",
+    name: "🚙".repeat(24),
+    layout: "5W",
+    targetPsi: 35.123456789012345,
+  });
+  const bytes = encodeCommand("c", "profile.create", payload);
+  assert.ok(bytes.length > MAX_WRITE_BYTES, `only ${bytes.length} bytes`);
+  const pieces = splitCommandWrites(bytes);
+  for (const piece of pieces) assert.ok(piece.length <= MAX_WRITE_BYTES);
+  const joined = new Uint8Array(pieces.reduce((total, piece) => total + piece.length, 0));
+  let offset = 0;
+  for (const piece of pieces) {
+    joined.set(piece, offset);
+    offset += piece.length;
+  }
+  assert.deepEqual(joined, bytes);
 });

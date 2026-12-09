@@ -92,6 +92,7 @@ class Stage4StateTests(unittest.TestCase):
         tires = new_tires_for_profile(self.config)
         self.assertFalse(apply_reading(tires, self.config, "FFFFFF", 30.0))
         self.assertFalse(apply_reading(tires, self.config, "04D3C1", -1.0))
+        self.assertFalse(apply_reading(tires, self.config, "04D3C1", 50.1))
         self.assertFalse(apply_reading(tires, self.config, "04D3C1", float("nan")))
 
     def test_snapshot_contains_reasons_and_freshness(self):
