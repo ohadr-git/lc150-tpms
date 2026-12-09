@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { App } from "../../web/app.js";
 import { ConnectionState } from "../../web/ble-client.js";
 import { PROTOCOL_VERSION } from "../../web/protocol.js";
+import { APP_VERSION } from "../../web/app-version.js";
 
 class FakeClassList {
   constructor() {
@@ -105,6 +106,10 @@ class FakeDocument {
     return this.elements.get(id) || null;
   }
 
+  querySelector() {
+    return null;
+  }
+
   querySelectorAll() {
     return [];
   }
@@ -117,7 +122,7 @@ const IDS = [
   "btn-detect", "wiz-hint", "hub-profile-name", "hub-sensor-list", "hub-th-target",
   "hub-th-check", "hub-th-low", "hub-th-offroad", "hub-th-floor", "toast",
   "info-wheel-title", "info-sensor-id", "info-psi", "info-temp", "info-bat",
-  "info-rssi", "info-last-seen", "info-reasons",
+  "info-rssi", "info-last-seen", "info-reasons", "app-version",
 ];
 
 const HUB_ACTIONS = [
@@ -336,4 +341,19 @@ test("sensor details show the battery state or an em dash", () => {
   app.lastTelemetry.tires.FL.battery = null;
   app.openSensorInfo("FL");
   assert.equal(document.getElementById("info-bat").textContent, "—");
+});
+
+test("the updater uses the app's persistent storage", async () => {
+  const { app } = setup();
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({ version: APP_VERSION.version, build: APP_VERSION.build }),
+  });
+  try {
+    await app.initUpdater();
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+  assert.equal(app.updater.storage, app.storage);
 });

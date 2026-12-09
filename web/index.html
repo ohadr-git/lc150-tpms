@@ -18,12 +18,13 @@
     header { background: var(--card-bg); min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--card-border); flex-shrink: 0; z-index: 10; }
     .brand-title { font-size: 12px; font-weight: 800; letter-spacing: 0.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .header-pills { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
-    .mode-pill, .status-badge, .source-badge { font-size: 9px; font-weight: 800; padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
+    .mode-pill, .status-badge, .source-badge, .version-badge { font-size: 9px; font-weight: 800; padding: 4px 6px; border-radius: 6px; white-space: nowrap; }
     .mode-pill { background: #1e293b; color: var(--text-muted); cursor: pointer; border: 1px solid var(--card-border); }
     .mode-pill.offroad { background: rgba(0,180,255,.2); color: var(--offroad); border-color: var(--offroad); }
     .status-connected { background: rgba(34,197,94,.2); color: var(--ok); }
     .status-disconnected { background: rgba(239,68,68,.2); color: var(--alert); }
     .source-badge { background: #1e293b; color: var(--text-muted); }
+    .version-badge { background: #1e293b; color: var(--text-muted); }
     .source-simulated, .source-replay { background: rgba(234,179,8,.2); color: var(--warn); }
     .source-none { background: rgba(239,68,68,.15); color: var(--alert); }
     #viewport-container { flex: 1; position: relative; width: 100%; max-width: 500px; margin: 0 auto; display: flex; align-items: center; justify-content: center; padding: 10px; }
@@ -92,6 +93,7 @@
   <header>
     <div class="brand-title" id="brand-lbl">LC150 TPMS</div>
     <div class="header-pills">
+      <div class="version-badge" id="app-version">…</div>
       <div class="source-badge source-none" id="source-badge">NO RECEIVER</div>
       <div class="mode-pill" id="pill-mode">HIGHWAY</div>
       <div class="status-badge status-disconnected" id="ble-badge">OFFLINE</div>

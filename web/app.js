@@ -1,5 +1,11 @@
 import { BleClient, ConnectionState } from "./ble-client.js";
 import { createStore, initialAppState } from "./state.js";
+import { Updater } from "./updater.js";
+import { APP_VERSION } from "./app-version.js";
+
+export function formatVersion(value) {
+  return `${value.version} · WIP ${value.build}`;
+}
 import {
   alertClass,
   batteryLabel,
@@ -73,6 +79,7 @@ export class App {
     this.lastLayoutSignature = "";
     this.cardElements = new Map();
     this.toastTimer = null;
+    this.updater = null;
     this.client = new BleClient({
       onStateChange: (state, detail) => {
         this.store.set({ connection: state, connectionDetail: detail });
@@ -125,6 +132,47 @@ export class App {
     }
     this.renderConnection();
     this.renderUnits();
+    this.initUpdater();
+  }
+
+  async initUpdater() {
+    // The header shows the version of the code that is running, which is the
+    // version baked into app-version.js, not the published version.json.
+    const versionNode = this.document.getElementById("app-version");
+    if (versionNode) versionNode.textContent = formatVersion(APP_VERSION);
+    let registration = null;
+    const container = "serviceWorker" in navigator ? navigator.serviceWorker : null;
+    if (container) {
+      try {
+        registration = await container.register("sw.js");
+      } catch (error) {
+        // The app still runs without offline update support.
+      }
+    }
+    this.updater = new Updater({
+      runningVersion: APP_VERSION,
+      remoteVersionUrl: "version.json",
+      serviceWorkerRegistration: registration,
+      serviceWorkerContainer: container,
+      storage: (
+        this.storage
+        && typeof this.storage.getItem === "function"
+        && typeof this.storage.setItem === "function"
+      ) ? this.storage : undefined,
+      canReload: () => (
+        this.client.state === ConnectionState.IDLE
+        && !this.thresholdDirty
+        && !this.pendingHubId
+        && !this.document.querySelector(".modal.active")
+      ),
+      onStatus: (result) => {
+        if (result.status === "deferred") this.notify("Update ready; will apply when disconnected");
+        if (["update_failed", "not_installed", "activation_failed"].includes(result.status)) {
+          this.notify("Update did not install; keeping this version");
+        }
+      },
+    });
+    await this.updater.checkForUpdates();
   }
 
   bind(id, handler) {
@@ -571,6 +619,9 @@ export class App {
       ConnectionState.RECONNECT_WAIT,
     ].includes(this.client.state) ? "DISCONNECT" : "CONNECT";
     this.renderLinkTires();
+    if (this.client.state === ConnectionState.IDLE && this.updater) {
+      this.updater.retryPending();
+    }
   }
 
   renderTelemetry(message) {

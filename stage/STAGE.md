@@ -1,27 +1,28 @@
-# Stage 6A — Web UI correctness
+# Stage 6B — PWA and Git updater
 
 ## Changes
 
-- Replaced the production page with a module-based UI driven by `BleClient`.
-- Added `web/ui-model.js` for profile IDs, layouts, rotations, units, thresholds and alert labels.
-- Added in-place tire-card rendering; telemetry no longer rebuilds the grid every two seconds.
-- Added explicit no-receiver, simulated, replay, stale, receiver-fault and alert presentations.
-- Profile creation waits for acknowledgement and collision-free IDs.
-- Rotation options are layout-aware; 4-wheel profiles cannot use spare rotation.
-- Manual sensor binding validates 6-8 hex IDs with an optional `0x` prefix, matching the daemon.
-- The pairing wizard waits for receiver-detected sensors. The detect button appears only when the daemon reports `detect_supported` (simulated source) and sends `wizard.request_detect`. Pairing failures are shown from `wizard_error`.
-- Threshold forms track dirty state and only report saved after acknowledgement.
-- Off-road mode is rejected for profiles with `offroad_enabled: false`.
-- Unit selectors initialize from stored values and re-render immediately.
-- **Bench round 2:** `HARDWARE.md` adds the WIP Pages deploy and requires recording the browser version.
-- **Round 4:**
-  - The profile list and hub read profiles with `profile.list` and `profile.get` (protocol v2 telemetry has no profile list), and read them again when `config_revision` changes. A dirty threshold form is not overwritten.
-  - A banner shows when the daemon is not running on the saved config (`config_status` other than `ok` or `legacy`).
-  - An alert code the UI does not know is shown as a warning, not as OK.
-  - The hub edits the check threshold too and validates the resulting set with the daemon's own rules (`validateThresholds`). The old form allowed a low alarm between 90% of target and target, then set the check value to 90% of target behind the user's back, so the daemon refused the save.
-  - New-profile threshold defaults stay in `createProfilePayload`; a test checks that every layout's defaults pass the daemon.
-  - Pages deploys for phone checks use the per-stage branch `wip/r4-stage-6A`.
+- Added `scripts/build_web.py` and `scripts/sw.template.js` for deterministic generation of the service worker, the asset manifest and `web/app-version.js`.
+- `web/app-version.js` holds the version and build of the code, generated from `web/version.json`. The service worker caches it with the app, so it always matches the code that is running. The header shows this value.
+- The service worker serves pages and modules cache-first from its own cache generation, so one launch never mixes two builds. A new worker installs in the background and takes over only when the page sends `SKIP_WAITING`. Version metadata bypasses the cache.
+- Added `web/updater.js`. On launch it reads the published app's `version.json` twice within a hard 5-second deadline. If both reads agree on a build newer than the running one, it installs the new worker, activates it when the app is idle, and reloads once. Offline, timeout or disagreeing reads keep the running app.
+- Updates are deferred while BLE is active, a form is dirty, a profile hub is pending or a modal is open.
+- At most `MAX_UPDATE_ATTEMPTS` attempts per target build; a newer build resets the count.
+
+## Bench round 2 rebuild
+
+The first 6B design could never update: it compared against `main`'s committed `version.json`, whose build is always 1, read the running version from the network instead of the cached code, served `index.html` from the network next to cached modules, and let a new worker take over immediately after install. This rebuild fixes all four.
+
+## Round 4
+
+Re-applied on the round-4 Stage 6A. The service worker and asset manifest are regenerated with `scripts/build_web.py` because the web files changed. `HARDWARE.md` deploys from the per-stage branch `wip/r4-stage-6B`.
+
+## Known limits
+
+- With two tabs open, activating the update from one tab also moves the other to the new worker; that tab keeps its loaded code until its next launch.
+- A phone still running a build from before this rebuild (round 2 or older) has no code that sends `SKIP_WAITING`. The new worker then waits and activates once every tab and the installed app are closed, for example by swiping the app away from recent apps.
+- At this stage CI does not stamp build numbers, so every deploy is build 1. The update path is checked on the phone at Stage 7A, which adds build stamping.
 
 ## Gate
 
-Run `python3 tests/run_stage.py --stage 6A`, then complete the phone UI checklist in `HARDWARE.md`.
+Run `python3 tests/run_stage.py --stage 6B`, then the version display and offline checks in `HARDWARE.md`.

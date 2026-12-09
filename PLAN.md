@@ -101,13 +101,15 @@ This repository is being rebuilt in gated stages. The result is a work-in-progre
 
 ## Stage 6B contract
 
-- Header displays the active local version name and WIP/build marker.
+- Header displays the version of the running code (`web/app-version.js`, generated from `version.json`) and its WIP/build marker.
+- "Git" is the published GitHub Pages app: the probe reads its `version.json`.
 - Git probe sequence has a hard 5-second deadline and never blocks UI/BLE.
 - Two identical valid probes are required; offline, timeout or disagreement keeps the existing app.
 - Update decisions use `version` and monotonic `build`, not a self-referential commit.
 - Service worker generation is deterministic and changes when assets change.
+- Pages and modules come from one service-worker cache generation; a new worker takes over only on `SKIP_WAITING`.
 - Never reload during BLE activity or a pending mutation; defer activation.
-- Test updater on a staging channel, not production `main`.
+- Test the update path on the phone at Stage 7A with WIP deploys from `wip/staged-r3`, where CI stamps rising build numbers.
 
 ## Stage 7A contract
 

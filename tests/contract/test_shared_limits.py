@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +58,32 @@ class SharedLimitsTests(unittest.TestCase):
             self.assertIn(f"export const {name} = {json.dumps(value)};", source)
         ui_model = (web_dir / "ui-model.js").read_text(encoding="utf-8")
         self.assertNotIn("export const PRESSURE_MAX_PSI = 50.0;", ui_model)
+
+    def test_limits_only_change_rebuilds_the_worker(self):
+        from scripts import build_web
+
+        repo = tpms_limits.LIMITS_PATH.parent.parent
+        template = repo / "scripts" / "sw.template.js"
+        version_source = repo / "web" / "version.json"
+        payload = json.loads(tpms_limits.LIMITS_PATH.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="lc150-web-build-") as directory:
+            root = Path(directory)
+            web_dir = root / "web"
+            web_dir.mkdir()
+            shutil.copy(version_source, web_dir / "version.json")
+            build_web.build(web_dir, template)
+            first_worker = (web_dir / "sw.js").read_text(encoding="utf-8")
+
+            payload["pressure"]["max_psi"] = 45.0
+            alternate = root / "limits.json"
+            alternate.write_text(json.dumps(payload), encoding="utf-8")
+            build_web.build(web_dir, template, limits_path=alternate)
+            second_worker = (web_dir / "sw.js").read_text(encoding="utf-8")
+            limits_js = (web_dir / "limits.js").read_text(encoding="utf-8")
+
+        self.assertNotEqual(first_worker, second_worker)
+        self.assertIn('  "./limits.js",', second_worker)
+        self.assertIn("export const PRESSURE_MAX_PSI = 45.0;", limits_js)
 
 
 if __name__ == "__main__":

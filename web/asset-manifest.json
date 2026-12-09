@@ -1,0 +1,24 @@
+{
+  "assets": {
+    "app.js": "6d94f9b0ca6863656080be3e47502bb74aabeff52e9a8a637ae3b40b15e97b4a",
+    "assets/icon-192.png": "ea0538f1fa1c6be7adc4eea4da4817fcbae9ef1f8ae3c74a5ca5e33f75092fe0",
+    "assets/icon-512.png": "73a3bd8e24af4e066b7e0d3dffbe1142e0fe4cabdf60dcb8ae6482d702b9776d",
+    "assets/lc150_2015.svg": "e0a037c8c129f8a6a9d5216c5d5eb950a791557fe16b97ad5e5c9ee0d62f2463",
+    "assets/motocross.svg": "7e8cf384ace96405d9a1f5fdee8406066e72a4cab7abd052180b2dd8fcfe4355",
+    "assets/sedan.svg": "140c14370c86b763149f1f56f6a1b703660c4fb8169a4b7b5c7ad25b34494e17",
+    "assets/trailer.svg": "87e9e9ccc01045ba07e58d5f53d8966ca0158f6a7467d6aca49af45c8c7370e6",
+    "bench/stage5.html": "789f61738bb2b47fbb9129b2f5095e087da7b0a2463254856d20274f10c7a038",
+    "ble-client.js": "a0a576a5d7e2e0e67d107d6bf01dcfc86cd92df5413d109b5912a67f0976349c",
+    "index.html": "8508b3500f9495ce2c5813dcd8af733229f207415e52c4082ccf1c36b8989a74",
+    "limits.js": "b32c6ce04146fafd2cc035b66923ccec32e8045fd2281fd78089b6a98598c13c",
+    "manifest.json": "adcb25a026b086f50dc00b684a572c753323757b3a58d0d45b1600b759aed85a",
+    "protocol.js": "32ca7849b2175bdceeaa8bf17e3ccd1bc7b9382a64dec90866f8fccf2bf6389a",
+    "state.js": "839ea1bf2c220060fdf04a8498f9440c03af99a6a4703a2a91926870aec6b1de",
+    "ui-model.js": "c4b1e0278572226f4663ee84f188119692f459c839928ae858fb6a7e797941ed",
+    "updater.js": "c74232f60a5ebc18362330aedb14e9544d040b788cec685fc0eaea6e27274a87",
+    "version.json": "da8f9b2b91a5e00f5fdd23b948cd2b4b38a4ba4331803ba556f60dbf09fd658b"
+  },
+  "build": 1,
+  "schema_version": 1,
+  "version": "v1.1-offline"
+}
