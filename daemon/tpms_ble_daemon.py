@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-import os, sys, time, json, random, logging, threading, subprocess
+import os, sys, time, json, random, logging, threading
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
+
+try:
+    from tpms_config import ConfigError, ConfigStore, default_config
+except ImportError:
+    from daemon.tpms_config import ConfigError, ConfigStore, default_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 MOCK_MODE = True
@@ -32,73 +37,60 @@ wizard_step_idx = 0
 wizard_bonded = {}
 tx_characteristic = None
 
-DEFAULT_CONFIG = {
-  "active_profile": "prado_150",
-  "profiles": {
-    "prado_150": {
-      "name": "Land Cruiser 150",
-      "layout": "5W",
-      "asset": "lc150_2015",
-      "wheels": ["FL", "FR", "RR", "RL", "SP"],
-      "sensors": {"04D3C1": "FL", "04D3C2": "FR", "04D3C3": "RR", "04D3C4": "RL", "04D3C5": "SP"},
-      "thresholds": {"target_psi": 35.0, "highway_low_psi": 28.0, "highway_check_psi": 31.0, "offroad_enabled": True, "offroad_target_psi": 18.0, "offroad_enter_psi": 24.0, "offroad_exit_psi": 29.0, "trail_min_safe_psi": 12.0, "trail_max_delta": 5.0, "temp_warn_c": 75.0}
-    },
-    "subaru_sedan": {
-      "name": "Daily Sedan",
-      "layout": "4W",
-      "asset": "sedan",
-      "wheels": ["FL", "FR", "RR", "RL"],
-      "sensors": {"01A1B1": "FL", "01A1B2": "FR", "01A1B3": "RR", "01A1B4": "RL"},
-      "thresholds": {"target_psi": 33.0, "highway_low_psi": 27.0, "highway_check_psi": 30.0, "offroad_enabled": False, "offroad_target_psi": 0.0, "offroad_enter_psi": 0.0, "offroad_exit_psi": 0.0, "trail_min_safe_psi": 0.0, "trail_max_delta": 0.0, "temp_warn_c": 75.0}
-    },
-    "moto_dirt": {
-      "name": "KTM 450 Motocross",
-      "layout": "2W_MOTO",
-      "asset": "motocross",
-      "wheels": ["FRONT", "REAR"],
-      "sensors": {"02B2C1": "FRONT", "02B2C2": "REAR"},
-      "thresholds": {"target_psi": 15.0, "highway_low_psi": 11.0, "highway_check_psi": 13.0, "offroad_enabled": False, "offroad_target_psi": 0.0, "offroad_enter_psi": 0.0, "offroad_exit_psi": 0.0, "trail_min_safe_psi": 0.0, "trail_max_delta": 0.0, "temp_warn_c": 75.0}
-    },
-    "box_trailer": {
-      "name": "Utility Trailer",
-      "layout": "2W_TRAILER",
-      "asset": "trailer",
-      "wheels": ["LEFT", "RIGHT"],
-      "sensors": {"03C3D1": "LEFT", "03C3D2": "RIGHT"},
-      "thresholds": {"target_psi": 50.0, "highway_low_psi": 42.0, "highway_check_psi": 46.0, "offroad_enabled": False, "offroad_target_psi": 0.0, "offroad_enter_psi": 0.0, "offroad_exit_psi": 0.0, "trail_min_safe_psi": 0.0, "trail_max_delta": 0.0, "temp_warn_c": 75.0}
-    }
-  }
-}
+DEFAULT_CONFIG = default_config()
+config_store = None
+config_status = "unknown"
+config_save_status = "ok"
+config_save_message = ""
+config_revision = 0
 
 def load_config():
-    global config_data
-    if os.path.exists(CONFIG_FILE):
+    global config_data, config_store, config_status, config_save_status, config_save_message
+    if config_store is None:
+        config_store = ConfigStore()
+    config_save_status = "ok"
+    config_save_message = ""
+    result = config_store.load()
+    if result.status in {"corrupt", "invalid", "unsupported_schema"}:
         try:
-            with open(CONFIG_FILE, "r") as f:
-                config_data = json.load(f)
-            reset_tire_data()
-            logging.info(f"Loaded config: Active={config_data.get('active_profile')}")
-            return True
-        except Exception as e:
-            logging.error(f"Config load error: {e}")
-    config_data = DEFAULT_CONFIG
-    persist_config()
+            preserved = config_store.preserve_damaged(result.status)
+            logging.error("Config %s: %s; preserved at %s", result.status, result.message, preserved)
+        except OSError as error:
+            logging.error("Config %s: %s; preservation failed: %s", result.status, result.message, error)
+    elif result.status == "io_error":
+        logging.error("Config %s: %s", result.status, result.message)
+    elif result.status == "missing":
+        try:
+            config_store.ensure_initialized()
+            logging.info("Initialized default config at %s", config_store.path)
+            result = config_store.load()
+        except (ConfigError, OSError) as error:
+            config_save_status = "save_failed"
+            config_save_message = str(error)
+            logging.error("Config initialization failed: %s", error)
+    config_data = result.config
+    config_status = result.status
     reset_tire_data()
+    logging.info("Loaded config: Active=%s status=%s", config_data.get("active_profile"), config_status)
     return True
 
 def persist_config():
+    global config_store, config_status, config_save_status, config_save_message, config_revision
+    if config_store is None:
+        config_store = ConfigStore()
     try:
-        subprocess.run(["sudo", "mount", "-o", "remount,rw", BOOT_DIR], check=False)
-        tmp = CONFIG_FILE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(config_data, f, indent=2)
-            f.flush(); os.fsync(f.fileno())
-        os.replace(tmp, CONFIG_FILE)
-        logging.info("Config persisted to boot partition")
-    except Exception as e:
-        logging.error(f"Persist error: {e}")
-    finally:
-        subprocess.run(["sudo", "mount", "-o", "remount,ro", BOOT_DIR], check=False)
+        config_store.save(config_data)
+        config_revision += 1
+        config_status = "ok"
+        config_save_status = "ok"
+        config_save_message = ""
+        logging.info("Config persisted to %s", config_store.path)
+        return True
+    except (ConfigError, OSError, TypeError, ValueError) as error:
+        config_save_status = "save_failed"
+        config_save_message = str(error)
+        logging.error("Persist error: %s", error)
+        return False
 
 def get_active_profile():
     return config_data.get("profiles", {}).get(config_data.get("active_profile", ""), {})
@@ -376,6 +368,9 @@ def broadcast_telemetry():
             wheels = w_prof.get("wheels", [])
             payload = {
                 "state": "WIZARD",
+                "config_status": config_status,
+                "config_save_status": config_save_status,
+                "config_revision": config_revision,
                 "wizard_profile_id": wizard_target_profile,
                 "wizard_profile_name": w_prof.get("name", "Vehicle"),
                 "step": wheels[wizard_step_idx] if wizard_step_idx < len(wheels) else "DONE",
@@ -387,6 +382,9 @@ def broadcast_telemetry():
         else:
             payload = {
                 "state": "MONITOR",
+                "config_status": config_status,
+                "config_save_status": config_save_status,
+                "config_revision": config_revision,
                 "mode": SYSTEM_MODE,
                 "active_profile": config_data.get("active_profile"),
                 "name": prof.get("name", "Vehicle"),

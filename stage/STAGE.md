@@ -1,20 +1,18 @@
-# Stage 1 — Deployment exposure
+# Stage 2 — Configuration and persistence
 
 ## Changes
 
-- Replaced static `/home/pi` systemd units with rendered templates for the actual install path and user.
-- Removed TLS certificate/key generation from `deploy.sh`.
-- Added migration of legacy `web/*.pem`, `*.key`, `*.p12`, `*.pfx` and `*.crt` files to a preserved backup outside the web root.
-- The legacy `lc150-web.service` is stopped and disabled during installation.
-- Default installation starts the daemon only. `--enable-local-web` opts into the loopback diagnostic server on `127.0.0.1:8080`.
-- The optional web service runs as the installing user with systemd restrictions. The daemon remains root until Stage 7B.
-- Added a Pages artifact check that rejects private-key material.
-- Added a Pi-side Stage 1 verifier.
-
-## Security boundary
-
-GitHub Pages is the phone UI path. The Pi web service is local diagnostics only. BLE authentication remains open until Stage 3B, so this stage is bench-tested and is not a production rollout.
+- Added `daemon/tpms_config.py` with schema version 1, strict validation, normalization and atomic persistence.
+- Missing, legacy, malformed, structurally invalid and future-schema files now have distinct load outcomes.
+- Sensor IDs are normalized to uppercase. Case collisions, invalid IDs, duplicate wheel assignments and layout mismatches are rejected.
+- Optional threshold defaults are applied without inventing profiles, sensors or active-profile selection.
+- Reads do not write. Startup initialization handles a missing file only.
+- A damaged, invalid or future-schema file stays in place. The daemon keeps a copy named `<name>.<label>-<first-seen UTC time>-<content hash>`, makes one copy per distinct content, runs on the built-in defaults and refuses every save, so each restart reports the same fault. (Round 4: the original was previously moved away, so the next start found no file and wrote the defaults.)
+- `BootMountController` remounts the boot partition read-write only when it is read-only, raises if that remount fails, and restores read-only only when it changed it.
+- Saves retain one `.previous` generation and refuse to overwrite an invalid existing file.
+- The daemon loads/saves through `ConfigStore` and exposes `config_status` and `config_revision` in telemetry.
+- The example config now carries `schema_version: 1` and a complete off-road threshold set.
 
 ## Gate
 
-Run `python3 tests/run_stage.py --stage 1` and the Pi checks in `HARDWARE.md`.
+Run `python3 tests/run_stage.py --stage 2`. On the bench Pi, run the read-only hardware check first, then the explicit write/restore check in `HARDWARE.md`.

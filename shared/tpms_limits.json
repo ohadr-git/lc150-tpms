@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "pressure": {
+    "min_psi": 0.0,
+    "max_psi": 50.0
+  },
+  "temperature": {
+    "min_c": -100.0,
+    "max_c": 500.0
+  }
+}
