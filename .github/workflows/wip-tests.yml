@@ -1,0 +1,36 @@
+name: WIP tests
+
+on:
+  push:
+    branches: ["wip/**", "fix/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Check generated web assets
+        run: python3 scripts/build_web.py --check
+
+      - name: Run WIP test gate
+        run: python3 tests/run_stage.py --stage 7A
+
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wip-test-evidence-${{ github.run_number }}
+          path: stage/evidence/
+          if-no-files-found: warn
