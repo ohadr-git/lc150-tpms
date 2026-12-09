@@ -1,0 +1,102 @@
+{
+  "schema_version": 3,
+  "active_profile": "bench_5w",
+  "monitoring": {
+    "stale_after_sec": 10.0
+  },
+  "profiles": {
+    "bench_5w": {
+      "name": "BENCH 5W",
+      "layout": "5W",
+      "asset": "lc150_2015",
+      "wheels": ["FL", "FR", "RR", "RL", "SP"],
+      "sensors": {
+        "04D3C1": "FL",
+        "04D3C2": "FR",
+        "04D3C3": "RR",
+        "04D3C4": "RL",
+        "04D3C5": "SP"
+      },
+      "thresholds": {
+        "target_psi": 35.0,
+        "highway_low_psi": 28.0,
+        "highway_check_psi": 31.0,
+        "offroad_enabled": true,
+        "offroad_target_psi": 18.0,
+        "offroad_enter_psi": 24.0,
+        "offroad_exit_psi": 29.0,
+        "trail_min_safe_psi": 12.0,
+        "trail_max_delta": 5.0,
+        "temp_warn_c": 75.0
+      }
+    },
+    "bench_4w": {
+      "name": "BENCH 4W",
+      "layout": "4W",
+      "asset": "sedan",
+      "wheels": ["FL", "FR", "RR", "RL"],
+      "sensors": {
+        "01A1B1": "FL",
+        "01A1B2": "FR",
+        "01A1B3": "RR",
+        "01A1B4": "RL"
+      },
+      "thresholds": {
+        "target_psi": 33.0,
+        "highway_low_psi": 27.0,
+        "highway_check_psi": 30.0,
+        "offroad_enabled": false,
+        "offroad_target_psi": 0.0,
+        "offroad_enter_psi": 0.0,
+        "offroad_exit_psi": 0.0,
+        "trail_min_safe_psi": 0.0,
+        "trail_max_delta": 0.0,
+        "temp_warn_c": 75.0
+      }
+    },
+    "bench_moto": {
+      "name": "BENCH MOTO",
+      "layout": "2W_MOTO",
+      "asset": "motocross",
+      "wheels": ["FRONT", "REAR"],
+      "sensors": {
+        "02B2C1": "FRONT",
+        "02B2C2": "REAR"
+      },
+      "thresholds": {
+        "target_psi": 15.0,
+        "highway_low_psi": 11.0,
+        "highway_check_psi": 13.0,
+        "offroad_enabled": false,
+        "offroad_target_psi": 0.0,
+        "offroad_enter_psi": 0.0,
+        "offroad_exit_psi": 0.0,
+        "trail_min_safe_psi": 0.0,
+        "trail_max_delta": 0.0,
+        "temp_warn_c": 75.0
+      }
+    },
+    "bench_trailer": {
+      "name": "BENCH TRAILER",
+      "layout": "2W_TRAILER",
+      "asset": "trailer",
+      "wheels": ["LEFT", "RIGHT"],
+      "sensors": {
+        "03C3D1": "LEFT",
+        "03C3D2": "RIGHT"
+      },
+      "thresholds": {
+        "target_psi": 50.0,
+        "highway_low_psi": 42.0,
+        "highway_check_psi": 46.0,
+        "offroad_enabled": false,
+        "offroad_target_psi": 0.0,
+        "offroad_enter_psi": 0.0,
+        "offroad_exit_psi": 0.0,
+        "trail_min_safe_psi": 0.0,
+        "trail_max_delta": 0.0,
+        "temp_warn_c": 75.0
+      }
+    }
+  }
+}

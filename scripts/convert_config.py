@@ -8,6 +8,7 @@ atomically to that path; the source file is never modified.
 """
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -23,10 +24,44 @@ from tpms_config import (  # noqa: E402
 from tpms_config_repair import repair_legacy, repair_report  # noqa: E402
 
 
+def canonical_config_digest(config):
+    """Hash the normalized content without exposing config values."""
+    canonical = json.dumps(
+        config,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def comparison_payload(source_config, target_path):
+    source_digest = canonical_config_digest(source_config)
+    result = ConfigStore(target_path).load()
+    if result.status not in {"ok", "legacy"}:
+        return {
+            "status": "different",
+            "source_sha256": source_digest,
+            "target_sha256": None,
+            "target_status": result.status,
+        }
+    target_digest = canonical_config_digest(result.config)
+    return {
+        "status": "match" if source_digest == target_digest else "different",
+        "source_sha256": source_digest,
+        "target_sha256": target_digest,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--write-to", type=Path)
+    parser.add_argument(
+        "--compare-to",
+        type=Path,
+        help="compare the normalized source content with another config",
+    )
     args = parser.parse_args()
 
     if not args.source.is_file():
@@ -65,7 +100,11 @@ def main():
             return 2
         ConfigStore(args.write_to).save(repaired)
         summary["written_to"] = str(args.write_to)
+    if args.compare_to:
+        summary["comparison"] = comparison_payload(repaired, args.compare_to)
     print(json.dumps(summary, indent=2))
+    if summary.get("comparison", {}).get("status") == "different":
+        return 1
     return 0
 
 

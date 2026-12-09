@@ -208,6 +208,20 @@ function hubProfile(id) {
   };
 }
 
+test("a wheel missing from telemetry is shown as NO_DATA", () => {
+  const { app } = setup();
+  app.client.state = ConnectionState.READY;
+  app.client.telemetryStale = false;
+  app.renderTires(monitorMessage({ FL: tire(), FR: tire() }));
+  assert.equal(app.cardElements.get("FR").card.dataset.primary, "OK");
+  app.renderTires(monitorMessage({ FL: tire() }));
+  const { card, number, sensor } = app.cardElements.get("FR");
+  assert.equal(card.dataset.primary, "NO_DATA");
+  assert.equal(card.className, "tire-card stale");
+  assert.equal(number.textContent, "—");
+  assert.equal(sensor.textContent, "ID: —");
+});
+
 test("cards show values on telemetry and go stale when the link watchdog fires", () => {
   const { app, document } = setup();
   app.client.state = ConnectionState.READY;

@@ -24,6 +24,10 @@ DBUS_PROP_IFACE = "org.freedesktop.DBus.Properties"
 
 PAIRABLE_VERIFY_TIMEOUT_SEC = 2.0
 PAIRABLE_VERIFY_INTERVAL_SEC = 0.05
+# A single false read can arrive before BlueZ applies a late bondable reply.
+# Require the adapter to remain non-pairable for a stable window before the
+# window is considered closed.
+PAIRABLE_STABLE_SEC = PAIRABLE_VERIFY_TIMEOUT_SEC
 
 
 class BlueZAgent(dbus.service.Object):
@@ -95,6 +99,7 @@ class SecurityController:
         self.verify_clock = verify_clock if verify_clock is not None else time.monotonic
         self.deadline = 0.0
         self.adapter_pairable = None
+        self.pairable_stable = None
         self.agent = None
         self.control_server = None
 
@@ -126,10 +131,11 @@ class SecurityController:
         self.close_pairing_window()
         if self.adapter is not None:
             status = self.status()
-            if status["pairable"] is not False:
+            if status["pairable"] is not False or status["pairable_stable"] is not True:
                 raise RuntimeError(
                     "BlueZ adapter pairability could not be confirmed false "
-                    f"(Pairable={status['pairable']!r})"
+                    f"(Pairable={status['pairable']!r}, "
+                    f"stable={status['pairable_stable']!r})"
                 )
         if self.control_socket:
             self.control_server = LocalControlServer(self.control_socket, self)
@@ -146,19 +152,36 @@ class SecurityController:
 
     def _verify_pairable_false(self):
         if self.adapter is None:
+            self.pairable_stable = None
             return None
         deadline = self.verify_clock() + PAIRABLE_VERIFY_TIMEOUT_SEC
+        stable_since = None
+        self.pairable_stable = None
         while True:
             pairable = self._read_pairable()
             self.adapter_pairable = pairable
+            now = self.verify_clock()
             if pairable is False:
-                return False
-            if self.verify_clock() >= deadline:
-                logging.error(
-                    "Adapter Pairable is %s while the pairing window is closed",
-                    pairable,
-                )
-                return pairable
+                if stable_since is None:
+                    stable_since = now
+                    deadline = max(deadline, now + PAIRABLE_STABLE_SEC)
+                elif now - stable_since >= PAIRABLE_STABLE_SEC:
+                    self.pairable_stable = True
+                    return False
+            else:
+                stable_since = None
+            if now >= deadline:
+                if pairable is False:
+                    logging.error(
+                        "Adapter Pairable did not stay false while the pairing window was closed"
+                    )
+                else:
+                    logging.error(
+                        "Adapter Pairable is %s while the pairing window is closed",
+                        pairable,
+                    )
+                self.pairable_stable = False
+                return pairable if pairable is not False else None
             self.sleeper(PAIRABLE_VERIFY_INTERVAL_SEC)
 
     def open_pairing_window(self, seconds=60):
@@ -169,6 +192,7 @@ class SecurityController:
         self.adapter.Set(ADAPTER_IFACE, "PairableTimeout", dbus.UInt32(seconds))
         self.adapter.Set(ADAPTER_IFACE, "Pairable", dbus.Boolean(True))
         self.deadline = self.clock() + seconds
+        self.pairable_stable = None
         if self.advertising is not None:
             self.advertising.set_discoverable(seconds)
         logging.info("Pairing window opened for %s seconds", seconds)
@@ -187,6 +211,7 @@ class SecurityController:
                 self.advertising.clear_discoverable()
             except Exception as error:
                 logging.warning("Could not stop discoverable advertising: %s", error)
+        self.pairable_stable = None
         self._verify_pairable_false()
         return self.status()
 
@@ -222,6 +247,7 @@ class SecurityController:
             "open": is_open,
             "seconds_remaining": remaining,
             "pairable": pairable,
+            "pairable_stable": self.pairable_stable,
         }
 
     def stop(self):

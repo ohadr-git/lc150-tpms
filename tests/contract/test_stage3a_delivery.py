@@ -13,6 +13,7 @@ import threading
 import types
 import unittest
 
+from daemon.tpms_protocol import PROTOCOL_VERSION, CommandFramer
 from daemon.tpms_transport import NotificationSender
 from tests.daemon_loader import load_daemon
 
@@ -190,6 +191,39 @@ class DaemonSubscribeMidFrameTests(unittest.TestCase):
         self.assertTrue(received, "subscriber received nothing")
         first = json.loads(received[0])
         self.assertEqual(first["state"], "MONITOR")
+
+
+class ResponseOrderingLockTests(unittest.TestCase):
+    def test_response_is_queued_while_state_lock_is_held(self):
+        daemon = load_daemon()
+        daemon.config_data = copy.deepcopy(daemon.DEFAULT_CONFIG)
+        daemon.config_revision = 7
+        daemon.config_status = "ok"
+        daemon.tx_characteristic = object()
+
+        class LockCheckingSender:
+            def __init__(self):
+                self.subscribed = True
+                self.events = []
+
+            def enqueue(self, data, telemetry=False):
+                lock = daemon.state_lock
+                held = lock._is_owned() if hasattr(lock, "_is_owned") else False
+                self.events.append((telemetry, held))
+                return True
+
+        sender = LockCheckingSender()
+        daemon.notification_sender = sender
+        frame = json.dumps({
+            "v": PROTOCOL_VERSION,
+            "id": "lock-1",
+            "command": "ping",
+            "payload": {},
+        }).encode("utf-8") + b"\n"
+        daemon.handle_protocol_frame(frame, CommandFramer())
+        self.assertEqual([telemetry for telemetry, _held in sender.events], [False, True])
+        self.assertTrue(sender.events[0][1], "response was not queued under state_lock")
+        self.assertFalse(sender.events[1][1], "telemetry must be queued after state_lock is released")
 
 
 if __name__ == "__main__":

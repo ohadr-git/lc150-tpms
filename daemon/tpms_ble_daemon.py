@@ -77,7 +77,7 @@ GATT_CHRC_IFACE    = "org.bluez.GattCharacteristic1"
 LE_ADVERTISING_MANAGER_IFACE = "org.bluez.LEAdvertisingManager1"
 LE_ADVERTISEMENT_IFACE       = "org.bluez.LEAdvertisement1"
 
-state_lock = threading.Lock()
+state_lock = threading.RLock()
 APP_STATE = "MONITOR"
 SYSTEM_MODE = "HIGHWAY"
 config_data = {}
@@ -661,21 +661,29 @@ def handle_protocol_frame(data, framer):
         send_payload(error_response(None, error.code, error.message, config_revision, config_status), telemetry=False)
     for line in lines:
         try:
-            response = _response_for_line(line, framer)
-        except Exception as error:
-            logging.exception("Command line failed: %s", error)
-            response = error_response(
-                None,
-                "INTERNAL",
-                "internal command error",
-                config_revision,
-                config_status,
-            )
-        try:
-            send_payload(response, telemetry=False)
-            broadcast_telemetry()
+            with state_lock:
+                try:
+                    response = _response_for_line(line, framer)
+                except Exception as error:
+                    logging.exception("Command line failed: %s", error)
+                    response = error_response(
+                        None,
+                        "INTERNAL",
+                        "internal command error",
+                        config_revision,
+                        config_status,
+                    )
+                # Queue the response while the state lock is still held. A
+                # concurrent telemetry build can only observe the state before
+                # this command or after it, never between the state change and
+                # its response.
+                send_payload(response, telemetry=False)
         except Exception as error:
             logging.exception("Response delivery failed: %s", error)
+        try:
+            broadcast_telemetry()
+        except Exception as error:
+            logging.exception("Telemetry delivery failed: %s", error)
 
 
 def start_notification_sender():

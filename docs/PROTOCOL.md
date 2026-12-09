@@ -76,6 +76,8 @@ The wizard binds sensors from receiver readings, one wheel at a time, using a pl
 
 Off-road mode applies only while the active profile has `offroad_enabled`. After any successful save that leaves the active profile without off-road, including creating a profile and deleting the active one, the mode returns to highway.
 
+`offroad_enter_psi`, `offroad_exit_psi` and `trail_max_delta` are reserved: they are validated and stored for compatibility but are not used for mode transitions or alerts in this version.
+
 ## Telemetry
 
 The daemon sends telemetry every `TELEMETRY_INTERVAL_SEC` (`daemon/tpms_tuning.py`) while a phone is subscribed, and after every command. It has no `ok` field, which is how a client tells it from a response. `state` is `MONITOR` or `WIZARD`.

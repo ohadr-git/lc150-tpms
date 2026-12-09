@@ -2,8 +2,31 @@
 """Open, close or inspect the daemon's local BLE pairing window."""
 
 import argparse
+import json
 import socket
 import sys
+
+
+def exit_code_for_response(response):
+    """Map a control reply to the process status used by the hardware checks."""
+    text = response.strip()
+    if not text or text.startswith("ERR"):
+        return 1
+    if text == "OK":
+        return 0
+    wrapped = text.startswith("OK ")
+    if wrapped:
+        text = text[3:].strip()
+        if not text:
+            return 1
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        return 1 if wrapped else 0
+    if isinstance(payload, dict) and payload.get("open") is False:
+        if payload.get("pairable") is not False or payload.get("pairable_stable") is not True:
+            return 1
+    return 0
 
 
 def main():
@@ -40,7 +63,7 @@ def main():
         return 2
 
     print(bytes(response).decode("utf-8", errors="replace").strip())
-    return 0
+    return exit_code_for_response(bytes(response).decode("utf-8", errors="replace"))
 
 
 if __name__ == "__main__":

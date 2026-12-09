@@ -714,8 +714,12 @@ export class App {
       }
     }
     for (const [wheel, refs] of this.cardElements) {
-      const tire = (message.tires || {})[wheel];
-      if (!tire) continue;
+      const tire = (message.tires || {})[wheel] || {
+        psi: null,
+        temp: null,
+        sensor_id: "—",
+        primary: "NO_DATA",
+      };
       refs.number.textContent = formatPressure(tire.psi, this.pressureUnit);
       refs.unit.textContent = pressureUnitLabel(this.pressureUnit);
       refs.temp.textContent = `${formatTemp(tire.temp, this.tempUnit)}°${this.tempUnit}`;

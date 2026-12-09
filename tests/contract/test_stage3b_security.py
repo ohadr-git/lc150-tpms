@@ -224,15 +224,39 @@ class Stage3BSecurityTests(unittest.TestCase):
         self.assertIn(("org.bluez.Adapter1", "Pairable", False), adapter.writes)
 
     def test_close_pairing_window_reads_until_pairable_false(self):
+        now = [0.0]
+
+        def advance(seconds):
+            now[0] += seconds
+
         adapter = PairableSequence([True, False])
         controller = SecurityController(
             adapter_properties=adapter,
-            sleeper=lambda seconds: None,
-            verify_clock=lambda: 0.0,
+            sleeper=advance,
+            verify_clock=lambda: now[0],
         )
         status = controller.close_pairing_window()
         self.assertIs(status["pairable"], False)
+        self.assertIs(status["pairable_stable"], True)
         self.assertGreaterEqual(adapter.read_count, 2)
+
+    def test_pairable_must_stay_false_after_a_late_true_read(self):
+        now = [0.0]
+
+        def advance(seconds):
+            now[0] += seconds
+
+        adapter = PairableSequence([False, True])
+        controller = SecurityController(
+            adapter_properties=adapter,
+            sleeper=advance,
+            verify_clock=lambda: now[0],
+        )
+        with self.assertLogs(level="ERROR"):
+            status = controller.close_pairing_window()
+        self.assertIs(status["pairable"], True)
+        self.assertIs(status["pairable_stable"], False)
+        self.assertGreaterEqual(adapter.read_count, 3)
 
     def test_pairable_timeout_is_reported(self):
         now = [0.0]
