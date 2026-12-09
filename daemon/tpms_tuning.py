@@ -25,3 +25,8 @@ NOTIFICATION_CHUNK_DELAY_SEC = 0.012
 # Maximum command responses waiting to be sent. Further responses are refused
 # with TransportBusy instead of growing memory.
 NOTIFICATION_MAX_RESPONSES = 64
+
+# Period of the telemetry broadcast in telemetry_loop(), in seconds. It bounds
+# how late a stale or no-data transition reaches a phone. Lower values send more
+# notifications for the same state.
+TELEMETRY_INTERVAL_SEC = 2.0

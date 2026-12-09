@@ -21,6 +21,8 @@ try:
         PROFILE_ID_PATTERN,
         SENSOR_ID_PATTERN,
         ConfigError,
+        _validate_thresholds,
+        normalize_sensor_id,
         validate_config,
     )
 except ImportError:
@@ -29,6 +31,8 @@ except ImportError:
         PROFILE_ID_PATTERN,
         SENSOR_ID_PATTERN,
         ConfigError,
+        _validate_thresholds,
+        normalize_sensor_id,
         validate_config,
     )
 
@@ -69,10 +73,30 @@ def _unique_profile_id(base, used):
 def _normalize_sensor_id(value):
     if not isinstance(value, str):
         return None
-    normalized = value.strip().upper()
-    if normalized.startswith("0X"):
-        normalized = normalized[2:]
-    return normalized
+    return normalize_sensor_id(value)
+
+
+def _repair_offroad_thresholds(profile_id, thresholds, changes):
+    """Disable off-road when its thresholds cannot validate.
+
+    Missing or unordered off-road values are never filled in from elsewhere:
+    that would invent a vehicle's numbers. Disabling off-road keeps the
+    highway alerts in force, so the repair only makes alerting stricter.
+    """
+    if thresholds.get("offroad_enabled") is not True:
+        return
+    errors = []
+    _validate_thresholds(thresholds, errors, profile_id)
+    if not errors:
+        return
+    thresholds["offroad_enabled"] = False
+    changes.append({
+        "profile": profile_id,
+        "field": "offroad_enabled",
+        "from": True,
+        "to": False,
+        "reason": "; ".join(errors),
+    })
 
 
 def _repair_highway_thresholds(profile_id, thresholds, changes):
@@ -238,6 +262,7 @@ def repair_config(raw, *, max_profiles=None, max_name_chars=None):
         thresholds = profile.get("thresholds")
         if isinstance(thresholds, dict):
             _repair_highway_thresholds(new_id, thresholds, changes)
+            _repair_offroad_thresholds(new_id, thresholds, changes)
         config["profiles"][new_id] = profile
 
     config["active_profile"] = repaired_active

@@ -32,10 +32,22 @@ else:  # Direct script execution from the daemon directory.
         TEMPERATURE_MIN_C,
     )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 MAX_CONFIG_BYTES = 1024 * 1024
+DEFAULT_MONITORING = {"stale_after_sec": 10.0}
+
+# Asset and wheel order per layout, matching the reverted live-SDR branch
+# (commit c4837fd, daemon/tpms_core.py LAYOUTS). Used only to convert that
+# branch's schema_version 2 files, which omit "asset" and "wheels".
+LIVE_SDR_V2_LAYOUTS = {
+    "5W": {"asset": "lc150_2015", "wheels": ["FL", "FR", "RR", "RL", "SP"]},
+    "4W": {"asset": "sedan", "wheels": ["FL", "FR", "RR", "RL"]},
+    "2W_MOTO": {"asset": "motocross", "wheels": ["FRONT", "REAR"]},
+    "2W_TRAILER": {"asset": "trailer", "wheels": ["LEFT", "RIGHT"]},
+}
+LIVE_SDR_V2_PROFILE_KEYS = {"name", "layout", "sensors", "thresholds"}
 PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-SENSOR_ID_PATTERN = re.compile(r"^(?:[0-9A-F]{6}|[0-9A-F]{8})$")
+SENSOR_ID_PATTERN = re.compile(r"^[0-9A-F]{6,8}$")
 ASSET_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 LAYOUT_WHEELS = {
@@ -67,6 +79,7 @@ NUMERIC_THRESHOLDS = set(REQUIRED_THRESHOLDS) | {
 BASE_DEFAULT_CONFIG = {
     "schema_version": SCHEMA_VERSION,
     "active_profile": "prado_150",
+    "monitoring": {"stale_after_sec": 10.0},
     "profiles": {
         "prado_150": {
             "name": "Land Cruiser 150",
@@ -277,12 +290,60 @@ def _validate_thresholds(thresholds, errors, profile_id):
     return merged
 
 
-def validate_config(raw):
-    """Return a normalized config or raise ConfigError.
+def normalize_sensor_id(raw):
+    """Uppercase a sensor id and strip an optional 0x prefix."""
+    if not isinstance(raw, str):
+        return raw
+    value = raw.strip().upper()
+    if value.startswith("0X"):
+        value = value[2:]
+    return value
 
-    Unknown fields are preserved. Structural vehicle/sensor data is never
-    invented; only documented optional threshold fields receive defaults.
+
+def classify_v2(raw):
+    """Return "current" or "live_sdr" for a schema_version 2 file, or raise.
+
+    Two different formats used version 2: this project's Stage 4 format
+    (profiles carry "asset" and "wheels") and the live-SDR format (profiles
+    carry only name, layout, sensors and thresholds). Anything else is not
+    guessed at.
     """
+    profiles = raw.get("profiles")
+    if not isinstance(profiles, dict) or not profiles:
+        raise ConfigError("schema_version 2 file has no profiles")
+    shapes = set()
+    for profile in profiles.values():
+        if not isinstance(profile, dict):
+            raise ConfigError("schema_version 2 profile must be an object")
+        keys = set(profile)
+        if {"asset", "wheels"} <= keys:
+            shapes.add("current")
+        elif keys <= LIVE_SDR_V2_PROFILE_KEYS and "layout" in keys:
+            shapes.add("live_sdr")
+        else:
+            shapes.add("unknown")
+    if len(shapes) != 1 or "unknown" in shapes:
+        raise ConfigError("schema_version 2 file does not match a known format")
+    return shapes.pop()
+
+
+def convert_live_sdr_v2(raw):
+    """Fill asset and wheels for a live-SDR schema_version 2 file."""
+    config = copy.deepcopy(raw)
+    for profile_id, profile in config["profiles"].items():
+        layout = profile.get("layout")
+        definition = LIVE_SDR_V2_LAYOUTS.get(layout)
+        if definition is None:
+            raise ConfigError(f"{profile_id}: unknown layout {layout!r}")
+        profile["asset"] = definition["asset"]
+        profile["wheels"] = list(definition["wheels"])
+        profile.setdefault("sensors", {})
+    config.setdefault("monitoring", copy.deepcopy(DEFAULT_MONITORING))
+    return config
+
+
+def upgrade_raw(raw):
+    """Return (raw_in_current_shape, source_format) without validating."""
     if not isinstance(raw, dict):
         raise ConfigError("configuration root must be an object")
     version = raw.get("schema_version", 0)
@@ -292,8 +353,22 @@ def validate_config(raw):
         raise ConfigError("schema_version must not be negative")
     if version > SCHEMA_VERSION:
         raise ConfigError(f"unsupported schema_version {version}")
+    if version == 2:
+        shape = classify_v2(raw)
+        if shape == "live_sdr":
+            return convert_live_sdr_v2(raw), "live_sdr_v2"
+        return copy.deepcopy(raw), "v2"
+    return copy.deepcopy(raw), f"v{version}"
 
-    config = copy.deepcopy(raw)
+
+def validate_config(raw):
+    """Return a normalized config or raise ConfigError.
+
+    Unknown fields are preserved. Structural vehicle/sensor data is never
+    invented; only documented optional threshold fields receive defaults.
+    Older versions are upgraded through upgrade_raw first.
+    """
+    config, _source = upgrade_raw(raw)
     config["schema_version"] = SCHEMA_VERSION
     errors = []
 
@@ -304,6 +379,20 @@ def validate_config(raw):
     active = config.get("active_profile")
     if not isinstance(active, str) or active not in profiles:
         errors.append("active_profile must name an existing profile")
+
+    monitoring = config.get("monitoring", {})
+    if not isinstance(monitoring, dict):
+        errors.append("monitoring must be an object")
+    else:
+        merged_monitoring = {"stale_after_sec": 10.0}
+        merged_monitoring.update(copy.deepcopy(monitoring))
+        stale_after = merged_monitoring.get("stale_after_sec")
+        if (
+            not _is_number(stale_after)
+            or not 0.1 <= stale_after <= 3600
+        ):
+            errors.append("monitoring.stale_after_sec must be between 0.1 and 3600")
+        config["monitoring"] = merged_monitoring
 
     normalized_profiles = {}
     for profile_id, profile in profiles.items():
@@ -341,7 +430,7 @@ def validate_config(raw):
             if not isinstance(sensor_id, str):
                 errors.append(f"{profile_id}: sensor id must be a string")
                 continue
-            normalized_id = sensor_id.upper()
+            normalized_id = normalize_sensor_id(sensor_id)
             if not SENSOR_ID_PATTERN.fullmatch(normalized_id):
                 errors.append(f"{profile_id}: invalid sensor id {sensor_id!r}")
                 continue
@@ -480,7 +569,7 @@ class ConfigStore:
             config = validate_config(raw)
         except ConfigError as error:
             return LoadResult("invalid", default_config(), str(error), str(self.path))
-        status = "legacy" if version == 0 else "ok"
+        status = "ok" if version == SCHEMA_VERSION else "legacy"
         return LoadResult(status, config, "", str(self.path))
 
     def _fsync_directory(self):
