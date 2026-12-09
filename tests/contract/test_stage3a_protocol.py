@@ -4,6 +4,7 @@ import json
 import unittest
 
 from daemon.tpms_protocol import (
+    PROTOCOL_VERSION,
     CommandFramer,
     IdempotencyCache,
     ProtocolError,
@@ -12,10 +13,16 @@ from daemon.tpms_protocol import (
     parse_legacy_command,
 )
 
+V = PROTOCOL_VERSION
+
+
+def command_line(**fields):
+    return json.dumps(fields, separators=(",", ":")).encode("utf-8")
+
 
 class ProtocolTests(unittest.TestCase):
     def test_encode_decode_round_trip(self):
-        line = encode_message({"v": 1, "id": "c-1", "command": "ping", "payload": {}})
+        line = encode_message({"v": V, "id": "c-1", "command": "ping", "payload": {}})
         self.assertTrue(line.endswith(b"\n"))
         command = decode_command(line.strip())
         self.assertEqual(command.id, "c-1")
@@ -24,8 +31,8 @@ class ProtocolTests(unittest.TestCase):
 
     def test_framer_handles_fragmentation_and_coalescing(self):
         framer = CommandFramer()
-        first = encode_message({"v": 1, "id": "a", "command": "ping", "payload": {}})
-        second = encode_message({"v": 1, "id": "b", "command": "ping", "payload": {}})
+        first = encode_message({"v": V, "id": "a", "command": "ping", "payload": {}})
+        second = encode_message({"v": V, "id": "b", "command": "ping", "payload": {}})
         self.assertEqual(framer.feed(first[:5]), [])
         messages = framer.feed(first[5:] + second)
         self.assertEqual([decode_command(line).id for line in messages], ["a", "b"])
@@ -64,13 +71,13 @@ class ProtocolTests(unittest.TestCase):
 
     def test_command_validation(self):
         with self.assertRaises(ProtocolError):
-            decode_command(b'{"v":2,"id":"x","command":"ping","payload":{}}')
+            decode_command(command_line(v=V + 1, id="x", command="ping", payload={}))
         with self.assertRaises(ProtocolError):
-            decode_command(b'{"v":1,"id":"","command":"ping","payload":{}}')
+            decode_command(command_line(v=V, id="", command="ping", payload={}))
         with self.assertRaises(ProtocolError):
-            decode_command(b'{"v":1,"id":"x","command":"PING","payload":{}}')
+            decode_command(command_line(v=V, id="x", command="PING", payload={}))
         with self.assertRaises(ProtocolError):
-            decode_command(b'{"v":1,"id":"x","command":"ping","payload":[]}')
+            decode_command(command_line(v=V, id="x", command="ping", payload=[]))
 
     def test_duplicate_keys_are_rejected(self):
         with self.assertRaises(ProtocolError):

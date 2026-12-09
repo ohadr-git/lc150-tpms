@@ -8,11 +8,24 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 
-PROTOCOL_VERSION = 1
-MAX_MESSAGE_BYTES = 4096
+# Carried in "v" on every command, response and telemetry message. Must equal
+# PROTOCOL_VERSION in web/protocol.js; a contract test compares them.
+PROTOCOL_VERSION = 2
+# Longest command line accepted from a phone. web/protocol.js refuses to send a
+# longer one (MAX_COMMAND_BYTES there; a contract test compares them).
+MAX_COMMAND_BYTES = 4096
+# Longest message the daemon sends. The web notification framer drops longer
+# lines (MAX_NOTIFICATION_BYTES in web/protocol.js). The config caps in
+# tpms_config keep every message below it; a contract test builds the largest
+# allowed config and checks every message kind against this value.
+MAX_NOTIFICATION_BYTES = 8192
+# Longest error text sent to a phone, in characters. Config validation errors
+# for a large config are long; cutting them keeps a response under
+# MAX_NOTIFICATION_BYTES.
+MAX_ERROR_MESSAGE_CHARS = 120
 COMMAND_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 COMMAND_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
-READ_ONLY_COMMANDS = frozenset({"ping"})
+READ_ONLY_COMMANDS = frozenset({"ping", "hello", "profile.list", "profile.get"})
 
 
 def is_read_only_command(command):
@@ -48,6 +61,25 @@ def _no_duplicate_keys(pairs):
 
 def encode_message(message):
     return (json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def encode_notification(message):
+    """Encode a message for the phone, refusing one the client would drop."""
+    data = encode_message(message)
+    if len(data) > MAX_NOTIFICATION_BYTES:
+        raise ProtocolError(
+            "MESSAGE_TOO_LARGE",
+            f"notification of {len(data)} bytes exceeds {MAX_NOTIFICATION_BYTES}",
+        )
+    return data
+
+
+def bounded_text(text, limit=MAX_ERROR_MESSAGE_CHARS):
+    """Cut error text sent to a phone to at most limit characters."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
 
 
 def decode_json_line(line):
@@ -92,7 +124,7 @@ def error_response(command_id, code, message, config_revision, config_status):
         "v": PROTOCOL_VERSION,
         "id": command_id,
         "ok": False,
-        "error": {"code": code, "message": message},
+        "error": {"code": code, "message": bounded_text(message)},
         "config_revision": config_revision,
         "config_status": config_status,
     }
@@ -106,7 +138,7 @@ class CommandFramer:
     bad line never discards other commands in the same write.
     """
 
-    def __init__(self, max_bytes=MAX_MESSAGE_BYTES):
+    def __init__(self, max_bytes=MAX_COMMAND_BYTES):
         self.max_bytes = max_bytes
         self.buffer = bytearray()
         self._discarding = False

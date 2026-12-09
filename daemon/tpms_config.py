@@ -48,7 +48,15 @@ LIVE_SDR_V2_LAYOUTS = {
 LIVE_SDR_V2_PROFILE_KEYS = {"name", "layout", "sensors", "thresholds"}
 PROFILE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 SENSOR_ID_PATTERN = re.compile(r"^[0-9A-F]{6,8}$")
-ASSET_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+ASSET_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+# Caps that keep every protocol message under MAX_NOTIFICATION_BYTES
+# (tpms_protocol.py): profile.list carries every profile's id, name and layout,
+# and telemetry carries the active profile's name. Raising either requires the
+# Stage 5 contract test, which builds the largest allowed config, to still pass.
+MAX_PROFILES = 12
+# Counted in Unicode code points; each takes at most 4 bytes in UTF-8.
+MAX_PROFILE_NAME_CHARS = 24
 
 LAYOUT_WHEELS = {
     "5W": {"FL", "FR", "RR", "RL", "SP"},
@@ -75,6 +83,16 @@ NUMERIC_THRESHOLDS = set(REQUIRED_THRESHOLDS) | {
     "trail_max_delta",
     "temp_warn_c",
 }
+KNOWN_THRESHOLDS = set(REQUIRED_THRESHOLDS) | set(OPTIONAL_THRESHOLD_DEFAULTS) | NUMERIC_THRESHOLDS
+
+
+def known_thresholds(thresholds):
+    """The thresholds this version understands, for sending to a phone.
+
+    Unknown fields stay in the stored config for newer versions, but are not
+    sent: their size is not bounded by any cap.
+    """
+    return {key: value for key, value in (thresholds or {}).items() if key in KNOWN_THRESHOLDS}
 
 BASE_DEFAULT_CONFIG = {
     "schema_version": SCHEMA_VERSION,
@@ -376,6 +394,8 @@ def validate_config(raw):
     if not isinstance(profiles, dict) or not profiles:
         errors.append("profiles must be a non-empty object")
         profiles = {}
+    if len(profiles) > MAX_PROFILES:
+        errors.append(f"at most {MAX_PROFILES} profiles are allowed, found {len(profiles)}")
     active = config.get("active_profile")
     if not isinstance(active, str) or active not in profiles:
         errors.append("active_profile must name an existing profile")
@@ -405,6 +425,8 @@ def validate_config(raw):
         normalized = copy.deepcopy(profile)
         if not isinstance(profile.get("name"), str) or not profile["name"].strip():
             errors.append(f"{profile_id}: name must be a non-empty string")
+        elif len(profile["name"]) > MAX_PROFILE_NAME_CHARS:
+            errors.append(f"{profile_id}: name is longer than {MAX_PROFILE_NAME_CHARS} characters")
         layout = profile.get("layout")
         if layout not in LAYOUT_WHEELS:
             errors.append(f"{profile_id}: unknown layout {layout!r}")

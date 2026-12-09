@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest import mock
 
-from daemon.tpms_protocol import IdempotencyCache, encode_message
+from daemon.tpms_protocol import PROTOCOL_VERSION, IdempotencyCache, encode_message
 from tests.daemon_loader import load_daemon
 
 
@@ -80,7 +80,7 @@ class Stage3ACommandTests(unittest.TestCase):
         self.assertEqual(self.daemon.config_data["active_profile"], "prado_150")
 
     def test_protocol_frame_reassembly_and_idempotency(self):
-        frame = encode_message({"v": 1, "id": "same-id", "command": "mode.toggle", "payload": {}})
+        frame = encode_message({"v": PROTOCOL_VERSION, "id": "same-id", "command": "mode.toggle", "payload": {}})
         framer = self.daemon.CommandFramer()
         with mock.patch.object(self.daemon, "send_payload") as send:
             with mock.patch.object(self.daemon, "execute_command", wraps=self.daemon.execute_command) as execute:
@@ -95,12 +95,12 @@ class Stage3ACommandTests(unittest.TestCase):
 
     def test_protocol_id_conflict(self):
         first = encode_message({
-            "v": 1,
+            "v": PROTOCOL_VERSION,
             "id": "same",
             "command": "profile.select",
             "payload": {"id": "subaru_sedan"},
         })
-        second = encode_message({"v": 1, "id": "same", "command": "mode.toggle", "payload": {}})
+        second = encode_message({"v": PROTOCOL_VERSION, "id": "same", "command": "mode.toggle", "payload": {}})
         framer = self.daemon.CommandFramer()
         with mock.patch.object(self.daemon, "send_payload") as send:
             self.daemon.handle_protocol_frame(first, framer)
@@ -110,7 +110,7 @@ class Stage3ACommandTests(unittest.TestCase):
         self.assertEqual(response["error"]["code"], "ID_CONFLICT")
 
     def test_read_only_commands_are_not_cached(self):
-        frame = encode_message({"v": 1, "id": "ping-id", "command": "ping", "payload": {}})
+        frame = encode_message({"v": PROTOCOL_VERSION, "id": "ping-id", "command": "ping", "payload": {}})
         framer = self.daemon.CommandFramer()
         with mock.patch.object(self.daemon, "send_payload"), mock.patch.object(
             self.daemon, "execute_command", wraps=self.daemon.execute_command
@@ -121,7 +121,7 @@ class Stage3ACommandTests(unittest.TestCase):
 
     def test_idempotency_is_scoped_to_connection(self):
         frame = encode_message({
-            "v": 1,
+            "v": PROTOCOL_VERSION,
             "id": "shared-id",
             "command": "profile.select",
             "payload": {"id": "subaru_sedan"},
@@ -155,7 +155,7 @@ class Stage3ACommandTests(unittest.TestCase):
         self.assertEqual(self.daemon.APP_STATE, "WIZARD")
 
     def test_response_is_queued_before_telemetry(self):
-        frame = encode_message({"v": 1, "id": "order", "command": "ping", "payload": {}})
+        frame = encode_message({"v": PROTOCOL_VERSION, "id": "order", "command": "ping", "payload": {}})
         calls = []
         with mock.patch.object(
             self.daemon,
@@ -171,10 +171,10 @@ class Stage3ACommandTests(unittest.TestCase):
 
     def test_unencodable_payload_does_not_drop_later_commands(self):
         bad = (
-            b'{"v":1,"id":"bad","command":"profile.thresholds",'
+            b'{"v":' + str(PROTOCOL_VERSION).encode() + b',"id":"bad","command":"profile.thresholds",'
             b'"payload":{"id":"prado_150","thresholds":{"target_psi":1e400}}}\n'
         )
-        good = encode_message({"v": 1, "id": "good", "command": "ping", "payload": {}})
+        good = encode_message({"v": PROTOCOL_VERSION, "id": "good", "command": "ping", "payload": {}})
         with mock.patch.object(self.daemon, "send_payload") as send:
             self.daemon.handle_protocol_frame(bad + good, self.daemon.CommandFramer())
         responses = [call.args[0] for call in send.call_args_list]
@@ -186,12 +186,12 @@ class Stage3ACommandTests(unittest.TestCase):
 
     def test_surrogate_payload_does_not_drop_later_commands(self):
         bad = json.dumps({
-            "v": 1,
+            "v": PROTOCOL_VERSION,
             "id": "bad",
             "command": "profile.create",
             "payload": {"id": "x", "name": "\ud800"},
         }).encode("ascii") + b"\n"
-        good = encode_message({"v": 1, "id": "good", "command": "ping", "payload": {}})
+        good = encode_message({"v": PROTOCOL_VERSION, "id": "good", "command": "ping", "payload": {}})
         with mock.patch.object(self.daemon, "send_payload") as send:
             self.daemon.handle_protocol_frame(bad + good, self.daemon.CommandFramer())
         responses = [call.args[0] for call in send.call_args_list]
@@ -200,9 +200,9 @@ class Stage3ACommandTests(unittest.TestCase):
         self.assertEqual(responses[1]["id"], "good")
 
     def test_per_line_internal_error_does_not_drop_later_commands(self):
-        first = encode_message({"v": 1, "id": "one", "command": "ping", "payload": {}})
-        second = encode_message({"v": 1, "id": "two", "command": "ping", "payload": {}})
-        replacement = {"v": 1, "id": "two", "ok": True, "result": {}}
+        first = encode_message({"v": PROTOCOL_VERSION, "id": "one", "command": "ping", "payload": {}})
+        second = encode_message({"v": PROTOCOL_VERSION, "id": "two", "command": "ping", "payload": {}})
+        replacement = {"v": PROTOCOL_VERSION, "id": "two", "ok": True, "result": {}}
         with mock.patch.object(
             self.daemon,
             "execute_command",

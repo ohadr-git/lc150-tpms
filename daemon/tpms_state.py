@@ -110,6 +110,12 @@ def snapshot_tires(tires, config, mode, source, receiver_status, now_wall, now_m
     return snapshot
 
 
+def _finite_or_none(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return value
+    return None
+
+
 def apply_reading(tires, config, sensor_id, psi, temp_c=None, rssi=None, battery=None, now_wall=0.0, now_mono=0.0):
     if not isinstance(sensor_id, str):
         return False
@@ -120,6 +126,11 @@ def apply_reading(tires, config, sensor_id, psi, temp_c=None, rssi=None, battery
         not isinstance(temp_c, (int, float)) or isinstance(temp_c, bool) or not math.isfinite(temp_c)
     ):
         return False
+    # Signal strength and battery are optional. Signal strength that is not a
+    # finite number, and battery outside BATTERY_STATES, are stored as
+    # unavailable rather than passed on to telemetry, whose size the protocol
+    # limits.
+    rssi = _finite_or_none(rssi)
     profile = config.get("profiles", {}).get(config.get("active_profile"), {})
     wheels = [wheel for sid, wheel in profile.get("sensors", {}).items() if sid == normalized_id]
     if not wheels:

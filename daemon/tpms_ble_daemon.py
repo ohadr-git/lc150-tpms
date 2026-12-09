@@ -4,13 +4,15 @@ import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 
 try:
-    from tpms_config import ConfigError, ConfigStore, default_config, validate_config
+    from tpms_config import ConfigError, ConfigStore, default_config, known_thresholds, validate_config
     from tpms_protocol import (
         CommandFramer,
         IdempotencyCache,
+        PROTOCOL_VERSION,
         ProtocolError,
+        bounded_text,
         decode_command,
-        encode_message,
+        encode_notification,
         error_response,
         is_read_only_command,
         parse_legacy_command,
@@ -29,13 +31,15 @@ try:
         stale_after_seconds,
     )
 except ImportError:
-    from daemon.tpms_config import ConfigError, ConfigStore, default_config, validate_config
+    from daemon.tpms_config import ConfigError, ConfigStore, default_config, known_thresholds, validate_config
     from daemon.tpms_protocol import (
         CommandFramer,
         IdempotencyCache,
+        PROTOCOL_VERSION,
         ProtocolError,
+        bounded_text,
         decode_command,
-        encode_message,
+        encode_notification,
         error_response,
         is_read_only_command,
         parse_legacy_command,
@@ -193,8 +197,6 @@ class UartTxCharacteristic(Characteristic):
             self.PropertiesChanged(GATT_CHRC_IFACE, {'Value': dbus.ByteArray(chunk)}, [])
         except Exception as error:
             logging.error("BLE send err: %s", error)
-    def send_notification(self, text):
-        enqueue_text(text, telemetry=False)
     @dbus.service.signal(DBUS_PROP_IFACE, signature='sa{sv}as')
     def PropertiesChanged(self, interface, changed, invalidated): pass
 
@@ -417,6 +419,35 @@ def _apply_command(command, payload):
     global config_data
     if command == "ping":
         return {"pong": True}, False, []
+
+    if command == "hello":
+        return {
+            "protocol": PROTOCOL_VERSION,
+            "source": receiver_source,
+            "telemetry_interval_ms": int(TELEMETRY_INTERVAL_SEC * 1000),
+        }, False, []
+
+    if command == "profile.list":
+        profiles = [
+            {"id": profile_id, "name": profile.get("name"), "layout": profile.get("layout")}
+            for profile_id, profile in config_data.get("profiles", {}).items()
+        ]
+        return {"profiles": profiles, "active_profile": config_data.get("active_profile")}, False, []
+
+    if command == "profile.get":
+        profile_id = _require_profile(payload.get("id"))
+        profile = config_data["profiles"][profile_id]
+        return {
+            "profile": {
+                "id": profile_id,
+                "name": profile.get("name"),
+                "layout": profile.get("layout"),
+                "asset": profile.get("asset"),
+                "wheels": copy.deepcopy(profile.get("wheels", [])),
+                "sensors": copy.deepcopy(profile.get("sensors", {})),
+                "thresholds": known_thresholds(profile.get("thresholds")),
+            }
+        }, False, []
 
     if command == "profile.select":
         profile_id = _require_profile(payload.get("id"))
@@ -664,23 +695,19 @@ def get_notification_sender():
 
 
 def send_payload(payload, telemetry):
+    """Queue one protocol message for the subscribed phone.
+
+    Every message the daemon sends goes through here, so every one carries the
+    protocol envelope and is refused if it is longer than the client accepts.
+    """
     sender = get_notification_sender()
     if sender is None:
         return
     try:
-        sender.enqueue(encode_message(payload), telemetry=telemetry)
+        sender.enqueue(encode_notification(payload), telemetry=telemetry)
+    except ProtocolError as error:
+        logging.error("Notification not sent: %s", error.message)
     except (TransportBusy, TypeError, ValueError) as error:
-        logging.error("Notification enqueue failed: %s", error)
-
-
-def enqueue_text(text, telemetry=False):
-    sender = get_notification_sender()
-    if sender is None:
-        return
-    data = (text if text.endswith("\n") else text + "\n").encode("utf-8")
-    try:
-        sender.enqueue(data, telemetry=telemetry)
-    except (TransportBusy, TypeError) as error:
         logging.error("Notification enqueue failed: %s", error)
 
 def configure_receiver(source=None, replay_file=None):
@@ -734,7 +761,7 @@ def _offer_to_wizard(reading):
         config_data = validate_config(config_data)
     except (ConfigError, KeyError) as error:
         config_data = snapshot
-        _set_wizard_error(f"INVALID_RESULT: {error}")
+        _set_wizard_error(bounded_text(f"INVALID_RESULT: {error}"))
         logging.error("Wizard result rejected: %s", error)
     else:
         if persist_config():
@@ -790,20 +817,18 @@ def broadcast_telemetry():
     if sender is None or not sender.subscribed:
         # No subscriber: skip building a payload that the sender would refuse.
         return
+    send_payload(build_telemetry_payload(), telemetry=True)
+
+
+def build_telemetry_payload():
+    """The periodic state message: active profile, mode, receiver and tyres.
+
+    It does not list the other profiles; clients read them with profile.list
+    and profile.get. Its size therefore depends on the active profile only,
+    not on how many profiles exist.
+    """
     with state_lock:
         prof = get_active_profile()
-        p_list = []
-        for k, v in config_data.get("profiles", {}).items():
-            p_list.append({
-                "id": k,
-                "name": v.get("name", k),
-                "layout": v.get("layout", "4W"),
-                "asset": v.get("asset", "lc150_2015"),
-                "wheels": v.get("wheels", []),
-                "sensors": v.get("sensors", {}),
-                "thresholds": v.get("thresholds", {})
-            })
-
         tires_out = snapshot_tires(
             tires,
             config_data,
@@ -817,7 +842,10 @@ def broadcast_telemetry():
 
         if APP_STATE == "WIZARD" and wizard is not None:
             w_prof = config_data.get("profiles", {}).get(wizard.profile_id, {})
-            payload = {
+            # Validated configs always carry name, asset, layout and wheels, so
+            # there is no fallback layout here to disagree with the profile.
+            return {
+                "v": PROTOCOL_VERSION,
                 "state": "WIZARD",
                 "config_status": config_status,
                 "config_save_status": config_save_status,
@@ -825,7 +853,7 @@ def broadcast_telemetry():
                 "source": receiver_source,
                 "receiver_status": receiver.health if receiver is not None else receiver_status,
                 "wizard_profile_id": wizard.profile_id,
-                "wizard_profile_name": w_prof.get("name", "Vehicle"),
+                "wizard_profile_name": w_prof.get("name"),
                 "wizard_policy": wizard.policy.name,
                 "wizard_error": wizard_error,
                 "wizard_error_seq": wizard_error_seq,
@@ -833,31 +861,29 @@ def broadcast_telemetry():
                 "step": wizard.current_wheel or "DONE",
                 "step_num": wizard.step + 1,
                 "total_steps": len(wizard.wheels),
-                "asset": w_prof.get("asset", "lc150_2015"),
-                "layout": w_prof.get("layout", "5W")
+                "asset": w_prof.get("asset"),
+                "layout": w_prof.get("layout"),
             }
-        else:
-            payload = {
-                "state": "MONITOR",
-                "config_status": config_status,
-                "config_save_status": config_save_status,
-                "config_revision": config_revision,
-                "source": receiver_source,
-                "simulated": receiver_source == "simulated",
-                "wizard_error": wizard_error,
-                "wizard_error_seq": wizard_error_seq,
-                "receiver_status": receiver.health if receiver is not None else receiver_status,
-                "mode": SYSTEM_MODE,
-                "active_profile": config_data.get("active_profile"),
-                "name": prof.get("name", "Vehicle"),
-                "asset": prof.get("asset", "lc150_2015"),
-                "layout": prof.get("layout", "5W"),
-                "wheels": prof.get("wheels", ["FL", "FR", "RR", "RL"]),
-                "thresholds": prof.get("thresholds", {}),
-                "profiles": p_list,
-                "tires": tires_out
-            }
-    send_payload(payload, telemetry=True)
+        return {
+            "v": PROTOCOL_VERSION,
+            "state": "MONITOR",
+            "config_status": config_status,
+            "config_save_status": config_save_status,
+            "config_revision": config_revision,
+            "source": receiver_source,
+            "simulated": receiver_source == "simulated",
+            "wizard_error": wizard_error,
+            "wizard_error_seq": wizard_error_seq,
+            "receiver_status": receiver.health if receiver is not None else receiver_status,
+            "mode": SYSTEM_MODE,
+            "active_profile": config_data.get("active_profile"),
+            "name": prof.get("name"),
+            "asset": prof.get("asset"),
+            "layout": prof.get("layout"),
+            "wheels": prof.get("wheels", []),
+            "thresholds": known_thresholds(prof.get("thresholds")),
+            "tires": tires_out,
+        }
 
 def telemetry_loop(stop_event=None, interval=TELEMETRY_INTERVAL_SEC):
     """Broadcast state periodically so stale and no-data transitions reach clients."""
