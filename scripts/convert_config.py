@@ -14,7 +14,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "daemon"))
-from tpms_config import ConfigError, ConfigStore, decode_config, upgrade_raw  # noqa: E402
+from tpms_config import (  # noqa: E402
+    MAX_PROFILES,
+    MAX_PROFILE_NAME_CHARS,
+    ConfigError,
+    ConfigStore,
+)
+from tpms_config_repair import repair_legacy, repair_report  # noqa: E402
 
 
 def main():
@@ -27,29 +33,37 @@ def main():
         print(json.dumps({"status": "missing", "source": str(args.source)}))
         return 2
     try:
-        _raw, source_format = upgrade_raw(decode_config(args.source.read_bytes()))
+        repaired, changes, source_format = repair_legacy(
+            args.source.read_bytes(),
+            max_profiles=MAX_PROFILES,
+            max_name_chars=MAX_PROFILE_NAME_CHARS,
+        )
     except ConfigError as error:
         print(json.dumps({"status": "invalid", "message": str(error)}))
         return 1
-    loaded = ConfigStore(args.source).load()
+    repairs = repair_report(changes)
+    if changes:
+        status = "repaired"
+    elif source_format == "v0":
+        status = "legacy"
+    else:
+        status = "ok"
     summary = {
-        "status": loaded.status,
+        "status": status,
         "source_format": source_format,
-        "message": loaded.message,
-        "active_profile": loaded.config.get("active_profile") if loaded.status in {"ok", "legacy"} else None,
+        "message": "",
+        "active_profile": repaired.get("active_profile"),
         "profiles": {
             profile_id: {"layout": profile.get("layout"), "sensor_count": len(profile.get("sensors", {}))}
-            for profile_id, profile in loaded.config.get("profiles", {}).items()
-        } if loaded.status in {"ok", "legacy"} else {},
+            for profile_id, profile in repaired.get("profiles", {}).items()
+        },
+        "repairs": repairs,
     }
-    if loaded.status not in {"ok", "legacy"}:
-        print(json.dumps(summary, indent=2))
-        return 1
     if args.write_to:
         if args.write_to.resolve() == args.source.resolve():
             print("refusing to overwrite the source; choose a different --write-to path", file=sys.stderr)
             return 2
-        ConfigStore(args.write_to).save(loaded.config)
+        ConfigStore(args.write_to).save(repaired)
         summary["written_to"] = str(args.write_to)
     print(json.dumps(summary, indent=2))
     return 0

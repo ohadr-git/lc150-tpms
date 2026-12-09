@@ -66,6 +66,14 @@ def render(repo, install_dir, output_dir, user, group, python):
             encoding="utf-8",
         )
         rendered[output_path.name] = str(output_path)
+    policy_template = repo / "systemd" / "lc150-tpms-dbus.conf.in"
+    if policy_template.is_file():
+        policy_path = output_dir / "lc150-tpms-dbus.conf"
+        policy_path.write_text(
+            Template(policy_template.read_text(encoding="utf-8")).substitute(values),
+            encoding="utf-8",
+        )
+        rendered[policy_path.name] = str(policy_path)
     if not rendered:
         raise ValueError("no systemd templates found")
     return rendered

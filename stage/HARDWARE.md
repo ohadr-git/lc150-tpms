@@ -1,47 +1,41 @@
-# Stage 7A hardware gate
+# Stage 7B hardware gate
 
-No Pi changes. This gate verifies the CI path that the live test will use, and the phone update path rebuilt in Stage 6B. Stage 7A is the first stage where CI stamps a build number, so it is the first stage where an update can be observed.
+Bench Pi only. Back up the Pi image or at least `/boot/firmware/tpms_config.json` first.
 
-## WIP branch
+## Install
 
-Use this stage's own branch, never `wip/staged-r4`, whose head is Stage 7C. With `C` the Stage 7A commit from `MANIFEST.json`:
+```bash
+sudo git clone https://github.com/ohadr-git/lc150-tpms.git /opt/lc150-tpms
+cd /opt/lc150-tpms && sudo git checkout <tested-commit>
+sudo ./scripts/deploy.sh --install-dir /opt/lc150-tpms --dry-run
+sudo ./scripts/deploy.sh --install-dir /opt/lc150-tpms
+sudo python3 tests/hardware/stage7b_verify.py
+sudo python3 tests/hardware/service_health.py --stage 7B
+sudo python3 tests/hardware/ble_flags_verify.py
+```
 
-1. Push the stage branch: `git push origin C:refs/heads/wip/r4-stage-7A`.
-2. Confirm the `WIP tests` workflow runs on that push and passes, and that its `headSha` equals `C`:
-   ```bash
-   gh run list --workflow wip-tests.yml --branch wip/r4-stage-7A --limit 1 --json databaseId,headSha,status,conclusion
-   ```
-3. Confirm it does not deploy to Pages.
-4. Download the test evidence artifact and check it contains the generated stage results.
+The dry run validates the migration and writes nothing. If this is an intentional fresh install with no legacy config and no existing target, the dry run fails with `legacy_missing`. Only in that case, rerun both deploy commands with `--initialize-defaults`. Do not pass it when a restored legacy config is present.
 
-## Build artifact
+`ble_flags_verify.py` must still report `PASS` with the daemon running as `lc150-tpms`. `UNVERIFIED` here means D-Bus policy blocks the read; record the reason and stop.
 
-1. Run the WIP build from a clean checkout with a test build number:
-   ```bash
-   python3 scripts/stage_wip_build.py --web-dir web --output-dir /tmp/lc150-wip --build 42
-   ```
-2. Confirm `version.json` and `app-version.js` both carry build 42, `build-info.json` carries the commit, and the service-worker cache name in `sw.js` contains `-b42-`.
-3. Confirm the artifact contains no private key material:
-   ```bash
-   python3 scripts/check_web_artifact.py --web-dir /tmp/lc150-wip
-   ```
+If `/boot/firmware/tpms_config.json` holds your restored Stage 4 profiles, deploy imports them into `/var/lib/lc150-tpms/tpms_config.json`. Confirm with `sudo python3 scripts/convert_config.py /var/lib/lc150-tpms/tpms_config.json` (layouts and sensor counts only).
 
-## Phone update path
+Expected: the verifier exits 0. It fails closed if any of these is not true:
 
-The `wip/r4-stage-*` branch policy comes from the Stage 5 `HARDWARE.md` step 0. Each run below replaces the live Pages app until the next deploy from `main`. Every deploy in this section uses the stage branch from the step above.
+- The daemon is active and its process runs as `lc150-tpms`.
+- systemd reports the hardening properties.
+- `systemd-analyze verify` passes for both units.
+- The D-Bus policy is installed.
+- `/var/lib/lc150-tpms/tpms_config.json` exists, is owned by `lc150-tpms`, has mode 0600 and loads as `ok`.
 
-1. Deploy the stage branch, wait for the run to succeed, and note its build number:
-   ```bash
-   gh workflow run deploy-pages.yml --ref wip/r4-stage-7A
-   gh run list --workflow deploy-pages.yml --limit 1 --json number,headSha,status,conclusion
-   ```
-   Pass: `headSha` equals `C`. The build number is the run `number`.
-2. The phone may still have a worker from a build before the Stage 6B rebuild, and that worker takes over differently. Close the app and every tab of the Pages site, for example by swiping the app away from recent apps, then open the app. Its header must show the build from step 1. If it does not, close and reopen it once more and record what each launch showed.
-3. With the app open and idle (BLE disconnected, no dialog open), deploy again with the same command. Note the new, higher build number.
-4. Relaunch the app with a stable connection. Pass: within one relaunch the header changes to the new build, exactly one reload happens, and a further relaunch causes no reload.
-5. Open the app and connect BLE. Deploy a third time, and keep the app open and connected for at least two minutes after the run succeeds. Pass: no reload happens while connected. The app checks for updates only at launch, so nothing is expected until the next launch. Disconnect, close the app, and relaunch. Pass: the update applies once, and the header shows the third build.
-6. With airplane mode on, relaunch. Pass: the app opens from the cache with the last build, and no reload happens.
+## BlueZ access
 
-Record the browser name and version from the browser's About page, the three build numbers, and pass/fail for each step. Do not record device identifiers.
+With the daemon running as `lc150-tpms`, repeat the Stage 3B pairing check and the Stage 5 bench-page connection. Deploy this stage's web build first from its own branch, never from `wip/staged-r4`: with `C` the Stage 7B commit from `MANIFEST.json`, run `git push origin C:refs/heads/wip/r4-stage-7B`, then `gh workflow run deploy-pages.yml --ref wip/r4-stage-7B`, and check with `gh run list --workflow deploy-pages.yml --limit 1 --json headSha,status,conclusion` that the run succeeded with `headSha` equal to `C`. On the bench page, ten disconnect-and-connect cycles must show no `error=INVALID_JSON`, as in Stage 5. If BlueZ rejects GATT or advertisement registration, collect `journalctl -u lc150-tpms -n 100` and stop. Do not change the unit to `User=root`.
 
-The `main` Pages deployment and Pi live test are Stage 7C. Stage 7C also undoes the WIP Pages deploys.
+## Upgrade and rollback
+
+1. Reboot and confirm the verifier still passes.
+2. Confirm `/boot/firmware/tpms_config.json` is unchanged (compare its hash with the pre-install backup).
+3. Roll back by checking out the previous tested commit and rerunning deploy. Confirm the daemon starts and the `/var/lib` config is preserved.
+
+Record Pi OS, BlueZ version and pass/fail. Do not record device identifiers, addresses or config contents.

@@ -56,7 +56,11 @@ class Stage1DeploymentTests(unittest.TestCase):
         self.assertNotIn("User=root", web)
         self.assertNotIn("key.pem", web)
         self.assertIn(f"WorkingDirectory={install_dir}", daemon)
-        self.assertIn("User=root", daemon)
+        self.assertIn("User=testuser", daemon)
+        self.assertIn("Group=testgroup", daemon)
+        self.assertIn("NoNewPrivileges=true", daemon)
+        self.assertIn("Environment=TPMS_CONFIG_FILE=/var/lib/lc150-tpms/tpms_config.json", daemon)
+        self.assertNotIn("User=root", daemon)
 
     def test_render_is_idempotent(self):
         install_dir = self.temp_dir / "opt" / "lc150-tpms"
@@ -92,6 +96,7 @@ class Stage1DeploymentTests(unittest.TestCase):
                 "bash",
                 str(REPO / "scripts" / "deploy.sh"),
                 "--dry-run",
+                "--initialize-defaults",
                 "--output-dir",
                 str(output_dir),
                 "--install-dir",

@@ -5,12 +5,25 @@ Wants=bluetooth.target
 
 [Service]
 Type=simple
-User=root
-Group=root
+User=${USER}
+Group=${GROUP}
+SupplementaryGroups=bluetooth
+StateDirectory=lc150-tpms
+RuntimeDirectory=lc150-tpms
+Environment=TPMS_CONFIG_FILE=/var/lib/lc150-tpms/tpms_config.json
 WorkingDirectory=${INSTALL_DIR}
 ExecStart=${PYTHON} ${INSTALL_DIR}/daemon/tpms_ble_daemon.py
 Restart=always
 RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/lc150-tpms /run/lc150-tpms
+ReadOnlyPaths=${INSTALL_DIR}
+RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH
+CapabilityBoundingSet=
+AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target

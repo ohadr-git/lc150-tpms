@@ -22,7 +22,9 @@ try:
         SENSOR_ID_PATTERN,
         ConfigError,
         _validate_thresholds,
+        decode_config,
         normalize_sensor_id,
+        upgrade_raw,
         validate_config,
     )
 except ImportError:
@@ -32,7 +34,9 @@ except ImportError:
         SENSOR_ID_PATTERN,
         ConfigError,
         _validate_thresholds,
+        decode_config,
         normalize_sensor_id,
+        upgrade_raw,
         validate_config,
     )
 
@@ -268,3 +272,51 @@ def repair_config(raw, *, max_profiles=None, max_name_chars=None):
     config["active_profile"] = repaired_active
     validated = validate_config(config)
     return validated, changes
+
+
+def repair_legacy(data, *, max_profiles=None, max_name_chars=None):
+    """Decode, upgrade and repair a legacy config in memory.
+
+    Returns (repaired_config, changes, source_format). The caller owns the
+    final profile/name caps, so this remains usable before the stage that
+    introduces them.
+    """
+    raw = decode_config(data)
+    upgraded, source_format = upgrade_raw(raw)
+    repaired, changes = repair_config(
+        upgraded,
+        max_profiles=max_profiles,
+        max_name_chars=max_name_chars,
+    )
+    return repaired, changes, source_format
+
+
+def repair_report(changes):
+    """Project repair details without sensor ids or threshold values.
+
+    The conversion CLIs keep their existing promise to show what changed per
+    profile without printing sensor identifiers or vehicle threshold numbers.
+    """
+    report = []
+    for change in changes:
+        field = change.get("field")
+        item = {"profile": change.get("profile"), "field": field}
+        if "change" in change:
+            item["change"] = change["change"]
+        elif field == "offroad_enabled":
+            item["from"] = change.get("from")
+            item["to"] = change.get("to")
+        elif field == "id":
+            item["change"] = "normalized profile id"
+        elif field in {"target_psi", "highway_low_psi", "highway_check_psi"}:
+            item["change"] = "adjusted to preserve threshold ordering"
+        else:
+            item["change"] = "updated"
+        if "from_length" in change:
+            item["from_length"] = change["from_length"]
+        if "to_length" in change:
+            item["to_length"] = change["to_length"]
+        if "reason" in change:
+            item["reason"] = change["reason"]
+        report.append(item)
+    return report
