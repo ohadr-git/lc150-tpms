@@ -393,8 +393,13 @@ class Stage2DaemonConfigTests(unittest.TestCase):
             def send_notification(self, text):
                 self.text = text
 
+            def enqueue(self, data, telemetry):
+                self.text = data.decode("utf-8")
+
         capture = Capture()
         self.daemon.tx_characteristic = capture
+        if hasattr(self.daemon, "start_notification_sender"):
+            self.daemon.notification_sender = capture
         self.daemon.broadcast_telemetry()
         payload = json.loads(capture.text)
         self.assertEqual(payload["config_status"], "unsupported_schema")
