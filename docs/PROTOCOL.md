@@ -68,11 +68,13 @@ The web client starts command IDs with a random prefix chosen per page load, so 
 | `profile.rotate` | `{"id":"...","swap_map":{"FL":"RL"}}` | Remaps sensors and validates the resulting layout. |
 | `profile.bind` | `{"id":"...","wheel":"FL","sensor_id":"04D3C1"}` | Binds a sensor ID to a wheel. |
 | `profile.wizard_start` | `{"id":"..."}` | Starts the pairing wizard for a profile. Returns the learn policy name. |
-| `wizard.cancel` | `{}` | Cancels the wizard and returns to monitor state. |
-| `wizard.request_detect` | `{}` | Asks the receiver for a detect frame. Only the simulated receiver supports it; others return `NOT_SUPPORTED`. |
+| `wizard.cancel` | `{}` | Cancels the whole wizard without saving. |
+| `wizard.request_detect` | `{}` | Asks the receiver for a candidate detect frame. Only the simulated receiver supports it; others return `NOT_SUPPORTED`. |
+| `wizard.confirm` | `{"step": n}` | Binds the candidate to the current wheel and advances. Fails with `NO_CANDIDATE` if none is shown, or `STALE_STEP` if the wheel already changed. |
+| `wizard.skip` | `{"step": n}` | Advances without changing the current wheel's saved sensor. |
 | `mode.toggle` | `{}` | Toggles highway/off-road when allowed. |
 
-The wizard binds sensors from receiver readings, one wheel at a time, using a pluggable learn policy. `wizard.request_detect` does not bind anything itself; progress arrives in telemetry. When the last wheel is bound the result is validated and saved; a failure is reported as `wizard_error` (`INVALID_RESULT: ...` or `SAVE_FAILED`). Starting or cancelling a wizard clears `wizard_error`. `wizard_error_seq` increases on every start, cancel and result, so a client shows an error once, when the number changes, even if the same error repeats.
+The wizard offers a candidate sensor for each wheel in the profile's preset order. `wizard.confirm` binds it; `wizard.skip` leaves the wheel's saved sensor unchanged. Nothing is saved until the last wheel. The daemon then merges the new bindings into the profile's existing sensor map, so skipped wheels are preserved. If every wheel is skipped, the config is not written. A failed save is reported as `wizard_error` (`SAVE_FAILED`) and the wizard stays on the last step for retry. Starting or cancelling a wizard clears `wizard_error`. `wizard_error_seq` increases on every start, cancel and result, so a client shows an error once, when the number changes, even if the same error repeats.
 
 Off-road mode applies only while the active profile has `offroad_enabled`. After any successful save that leaves the active profile without off-road, including creating a profile and deleting the active one, the mode returns to highway.
 
@@ -88,7 +90,7 @@ Both states carry `v`, `state`, `config_status`, `config_save_status`, `config_r
 
 `MONITOR` also carries `simulated`, `mode`, `active_profile`, and the active profile's `name`, `asset`, `layout`, `wheels` and `thresholds`, plus `tires`. Telemetry does not list the other profiles: read them with `profile.list` and `profile.get`, and read them again when `config_revision` changes.
 
-`WIZARD` also carries `wizard_profile_id`, `wizard_profile_name`, `wizard_policy`, `detect_supported`, `step`, `step_num`, `total_steps`, `asset` and `layout`.
+`WIZARD` also carries `wizard_profile_id`, `wizard_profile_name`, `wizard_policy`, `wizard_candidate`, `wizard_saved_sensor`, `detect_supported`, `step`, `step_num`, `total_steps`, `asset` and `layout`.
 
 Monitoring fields:
 

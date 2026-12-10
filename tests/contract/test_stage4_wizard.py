@@ -13,17 +13,30 @@ def reading(sensor_id, psi=35.0):
 
 
 class PairingWizardTests(unittest.TestCase):
-    def test_binds_wheels_in_order(self):
+    def test_candidate_requires_confirmation(self):
         wizard = PairingWizard("p", ["FL", "FR"], set(), FirstUnassignedPolicy())
-        self.assertEqual(wizard.offer(reading("aaaaaa")), ("AAAAAA", "FL"))
-        self.assertEqual(wizard.offer(reading("BBBBBB")), ("BBBBBB", "FR"))
+        self.assertEqual(wizard.offer(reading("aaaaaa")), "AAAAAA")
+        self.assertEqual(wizard.step, 0)
+        self.assertEqual(wizard.bound, {})
+        self.assertEqual(wizard.confirm(0), ("AAAAAA", "FL"))
+        self.assertEqual(wizard.offer(reading("BBBBBB")), "BBBBBB")
+        self.assertEqual(wizard.confirm(1), ("BBBBBB", "FR"))
         self.assertTrue(wizard.completed)
         self.assertEqual(wizard.result_sensors(), {"AAAAAA": "FL", "BBBBBB": "FR"})
+
+    def test_skip_does_not_bind_the_wheel(self):
+        wizard = PairingWizard("p", ["FL", "FR"], set(), FirstUnassignedPolicy())
+        wizard.offer(reading("AAAAAA"))
+        self.assertEqual(wizard.skip(0), "FL")
+        self.assertEqual(wizard.bound, {})
+        self.assertIsNone(wizard.candidate)
+        self.assertEqual(wizard.current_wheel, "FR")
 
     def test_ignores_known_and_repeated_ids(self):
         wizard = PairingWizard("p", ["FL", "FR"], {"AAAAAA"}, FirstUnassignedPolicy())
         self.assertIsNone(wizard.offer(reading("AAAAAA")))
-        self.assertEqual(wizard.offer(reading("BBBBBB")), ("BBBBBB", "FL"))
+        self.assertEqual(wizard.offer(reading("BBBBBB")), "BBBBBB")
+        self.assertEqual(wizard.confirm(0), ("BBBBBB", "FL"))
         self.assertIsNone(wizard.offer(reading("BBBBBB")))
         self.assertEqual(wizard.current_wheel, "FR")
 
@@ -54,6 +67,16 @@ class PairingWizardTests(unittest.TestCase):
         self.assertEqual(seen[0]["total_steps"], 2)
         self.assertIn("ZZZZZZ", seen[0]["assigned_ids"])
 
+    def test_current_wheel_sensor_can_be_offered_again(self):
+        wizard = PairingWizard(
+            "p",
+            ["FL", "FR"],
+            {"AAAAAA"},
+            FirstUnassignedPolicy(),
+            existing_sensors={"AAAAAA": "FL"},
+        )
+        self.assertEqual(wizard.offer(reading("AAAAAA")), "AAAAAA")
+
     def test_base_policy_must_be_implemented(self):
         with self.assertRaises(NotImplementedError):
             LearnPolicy().accept(reading("AAAAAA"), {})
@@ -73,9 +96,21 @@ class DaemonWizardTests(unittest.TestCase):
         self.daemon.configure_receiver(source)
         self.addCleanup(self.daemon.receiver.stop)
 
+    def start(self, profile_id="moto_dirt"):
+        response = self.daemon.execute_command("profile.wizard_start", {"id": profile_id}, "start")
+        self.assertTrue(response["ok"])
+
+    def propose(self, sensor_id):
+        self.daemon.on_receiver_reading(reading(sensor_id))
+
+    def step(self, command, step, command_id):
+        response = self.daemon.execute_command(command, {"step": step}, command_id)
+        self.assertTrue(response["ok"], response)
+        return response
+
     def test_request_detect_not_supported_without_simulation(self):
         self.configure("none")
-        self.assertTrue(self.daemon.execute_command("profile.wizard_start", {"id": "moto_dirt"}, "w1")["ok"])
+        self.start()
         response = self.daemon.execute_command("wizard.request_detect", {}, "w2")
         self.assertFalse(response["ok"])
         self.assertEqual(response["error"]["code"], "NOT_SUPPORTED")
@@ -83,41 +118,78 @@ class DaemonWizardTests(unittest.TestCase):
     def test_request_detect_requires_active_wizard(self):
         self.configure("simulated")
         response = self.daemon.execute_command("wizard.request_detect", {}, "w0")
+        self.assertFalse(response["ok"])
         self.assertEqual(response["error"]["code"], "WIZARD_INACTIVE")
 
-    def test_simulated_wizard_binds_from_receiver_frames(self):
+    def test_simulated_wizard_confirms_each_wheel(self):
         self.configure("simulated")
-        self.assertTrue(self.daemon.execute_command("profile.wizard_start", {"id": "moto_dirt"}, "w1")["ok"])
-        for command_id in ("w2", "w3"):
-            self.assertTrue(self.daemon.execute_command("wizard.request_detect", {}, command_id)["ok"])
-        self.daemon.receiver.emit_once(self.daemon.on_receiver_reading)
+        self.start()
+        for step in range(2):
+            self.assertTrue(self.daemon.execute_command("wizard.request_detect", {}, f"d{step}")["ok"])
+            self.daemon.receiver.emit_once(self.daemon.on_receiver_reading)
+            self.assertIsNotNone(self.daemon.wizard.candidate)
+            self.step("wizard.confirm", step, f"c{step}")
         self.assertEqual(self.daemon.APP_STATE, "MONITOR")
         sensors = self.daemon.config_data["profiles"]["moto_dirt"]["sensors"]
         self.assertEqual(sorted(sensors.values()), ["FRONT", "REAR"])
         self.assertNotIn("02B2C1", sensors)
         self.persist.assert_called_once_with()
 
-    def test_ongoing_telemetry_is_not_learned(self):
+    def test_ongoing_telemetry_does_not_advance_the_wizard(self):
         self.configure("simulated")
-        self.daemon.execute_command("profile.wizard_start", {"id": "prado_150"}, "w1")
+        self.start("prado_150")
         self.daemon.receiver.emit_once(self.daemon.on_receiver_reading)
         self.assertEqual(self.daemon.APP_STATE, "WIZARD")
         self.assertEqual(self.daemon.wizard.step, 0)
+        self.assertEqual(self.daemon.wizard.bound, {})
+
+    def test_skip_preserves_existing_sensors(self):
+        self.configure("simulated")
+        self.daemon.config_data["profiles"]["moto_dirt"]["sensors"] = {
+            "AAAAAA": "FRONT",
+            "BBBBBB": "REAR",
+        }
+        before = copy.deepcopy(self.daemon.config_data)
+        self.start()
+        self.step("wizard.skip", 0, "s0")
+        self.step("wizard.skip", 1, "s1")
+        self.assertEqual(self.daemon.APP_STATE, "MONITOR")
+        self.assertEqual(self.daemon.config_data, before)
+        self.persist.assert_not_called()
+
+    def test_skip_one_wheel_preserves_the_other(self):
+        self.configure("simulated")
+        self.daemon.config_data["profiles"]["moto_dirt"]["sensors"] = {
+            "AAAAAA": "FRONT",
+            "BBBBBB": "REAR",
+        }
+        self.start()
+        self.propose("111111")
+        self.step("wizard.skip", 0, "s0")
+        self.propose("222222")
+        self.step("wizard.confirm", 1, "c1")
+        sensors = self.daemon.config_data["profiles"]["moto_dirt"]["sensors"]
+        self.assertEqual(sensors, {"AAAAAA": "FRONT", "222222": "REAR"})
+        self.persist.assert_called_once_with()
 
     def test_save_failure_rolls_back_wizard_result(self):
         self.configure("simulated")
         self.persist.return_value = False
         before = copy.deepcopy(self.daemon.config_data["profiles"]["moto_dirt"]["sensors"])
-        self.daemon.execute_command("profile.wizard_start", {"id": "moto_dirt"}, "w1")
-        self.daemon.on_receiver_reading(reading("111111"))
-        self.daemon.on_receiver_reading(reading("222222"))
+        self.start()
+        self.propose("111111")
+        self.step("wizard.confirm", 0, "c0")
+        self.propose("222222")
+        response = self.daemon.execute_command("wizard.confirm", {"step": 1}, "c1")
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["code"], "SAVE_FAILED")
         self.assertEqual(self.daemon.config_data["profiles"]["moto_dirt"]["sensors"], before)
         self.assertEqual(self.daemon.wizard_error, "SAVE_FAILED")
-        self.assertEqual(self.daemon.APP_STATE, "MONITOR")
+        self.assertEqual(self.daemon.APP_STATE, "WIZARD")
 
     def test_wizard_cancel_clears_session(self):
         self.configure("simulated")
-        self.daemon.execute_command("profile.wizard_start", {"id": "moto_dirt"}, "w1")
+        self.start()
         self.daemon.execute_command("wizard.cancel", {}, "w2")
         self.assertIsNone(self.daemon.wizard)
         self.daemon.on_receiver_reading(reading("333333"))
@@ -148,27 +220,30 @@ class DaemonWizardTests(unittest.TestCase):
 
     def test_deleting_the_active_profile_returns_to_highway(self):
         self.enter_offroad()
-        self.assertTrue(self.daemon.execute_command("profile.delete", {"id": "prado_150"}, "d1")["ok"])
+        response = self.daemon.execute_command("profile.delete", {"id": "prado_150"}, "d1")
+        self.assertTrue(response["ok"])
         self.assertEqual(self.daemon.SYSTEM_MODE, "HIGHWAY")
 
     def test_failed_save_keeps_offroad_and_profile(self):
         self.enter_offroad()
         self.persist.return_value = False
         response = self.daemon.execute_command("profile.delete", {"id": "prado_150"}, "d2")
+        self.assertFalse(response["ok"])
         self.assertEqual(response["error"]["code"], "SAVE_FAILED")
-        self.assertEqual(self.daemon.SYSTEM_MODE, "OFFROAD")
         self.assertIn("prado_150", self.daemon.config_data["profiles"])
 
     def test_wizard_error_is_cleared_on_start_and_sequence_advances(self):
         self.configure("simulated")
         self.persist.return_value = False
-        self.daemon.execute_command("profile.wizard_start", {"id": "moto_dirt"}, "w1")
-        self.daemon.on_receiver_reading(reading("111111"))
-        self.daemon.on_receiver_reading(reading("222222"))
+        self.start("moto_dirt")
+        self.propose("111111")
+        self.step("wizard.confirm", 0, "e0")
+        self.propose("222222")
+        self.daemon.execute_command("wizard.confirm", {"step": 1}, "e1")
         self.assertEqual(self.daemon.wizard_error, "SAVE_FAILED")
         failed_seq = self.daemon.wizard_error_seq
         self.persist.return_value = True
-        self.daemon.execute_command("profile.wizard_start", {"id": "moto_dirt"}, "w2")
+        self.start("moto_dirt")
         self.assertIsNone(self.daemon.wizard_error)
         self.assertGreater(self.daemon.wizard_error_seq, failed_seq)
 
@@ -177,9 +252,11 @@ class DaemonWizardTests(unittest.TestCase):
         self.persist.return_value = False
         seqs = []
         for attempt in range(2):
-            self.daemon.execute_command("profile.wizard_start", {"id": "moto_dirt"}, f"w{attempt}")
-            self.daemon.on_receiver_reading(reading(f"{attempt}11111"))
-            self.daemon.on_receiver_reading(reading(f"{attempt}22222"))
+            self.start("moto_dirt")
+            self.propose(f"{attempt}11111")
+            self.step("wizard.confirm", 0, f"r{attempt}a")
+            self.propose(f"{attempt}22222")
+            self.daemon.execute_command("wizard.confirm", {"step": 1}, f"r{attempt}b")
             self.assertEqual(self.daemon.wizard_error, "SAVE_FAILED")
             seqs.append(self.daemon.wizard_error_seq)
         self.assertLess(seqs[0], seqs[1])

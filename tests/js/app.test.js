@@ -120,6 +120,7 @@ const IDS = [
   "chassis-img", "canvas-grid", "modal-wiz", "modal-profiles", "modal-profile-hub",
   "modal-sensor-info", "profile-list", "wiz-profile-title", "wiz-step-name",
   "btn-detect", "wiz-hint", "hub-profile-name", "hub-sensor-list", "hub-th-target",
+  "wiz-candidate", "btn-wiz-confirm", "btn-wiz-skip",
   "hub-th-check", "hub-th-low", "hub-th-offroad", "hub-th-floor", "toast",
   "info-wheel-title", "info-sensor-id", "info-psi", "info-temp", "info-bat",
   "info-rssi", "info-last-seen", "info-reasons", "app-version",

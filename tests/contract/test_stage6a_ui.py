@@ -30,8 +30,12 @@ class Stage6AUiTests(unittest.TestCase):
         self.assertNotIn("wizard.simulate", app)
         self.assertNotIn("btn-sim-step", html + app)
         self.assertIn('"wizard.request_detect"', app)
+        self.assertIn('"wizard.confirm"', app)
+        self.assertIn('"wizard.skip"', app)
         self.assertIn("detect_supported", app)
+        self.assertIn("wizard_candidate", app)
         self.assertRegex(html, r'id="btn-detect"[^>]*display:none')
+        self.assertRegex(html, r'id="btn-wiz-confirm"[^>]*disabled')
 
     def test_daemon_wizard_payload_reports_detect_support(self):
         daemon = load_daemon()

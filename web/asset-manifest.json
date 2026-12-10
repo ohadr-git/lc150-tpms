@@ -1,6 +1,6 @@
 {
   "assets": {
-    "app.js": "312fdd85698f71307f50580702151b8fcc421f9da1f7634afa771f6dd9cae261",
+    "app.js": "251f64bda1d06ab76e83daac17db83b3d0cf3d6469951c460de1cfd073302ada",
     "assets/icon-192.png": "ea0538f1fa1c6be7adc4eea4da4817fcbae9ef1f8ae3c74a5ca5e33f75092fe0",
     "assets/icon-512.png": "73a3bd8e24af4e066b7e0d3dffbe1142e0fe4cabdf60dcb8ae6482d702b9776d",
     "assets/lc150_2015.svg": "e0a037c8c129f8a6a9d5216c5d5eb950a791557fe16b97ad5e5c9ee0d62f2463",
@@ -9,7 +9,7 @@
     "assets/trailer.svg": "87e9e9ccc01045ba07e58d5f53d8966ca0158f6a7467d6aca49af45c8c7370e6",
     "bench/stage5.html": "789f61738bb2b47fbb9129b2f5095e087da7b0a2463254856d20274f10c7a038",
     "ble-client.js": "a0a576a5d7e2e0e67d107d6bf01dcfc86cd92df5413d109b5912a67f0976349c",
-    "index.html": "a1509a88689d39ef391fc4a046adee36cff78c3396472ecac9303d92fd951f3b",
+    "index.html": "5f535592976a36228cf3ece93622fe24170e4a8edac656bce329f24d661032a1",
     "limits.js": "b32c6ce04146fafd2cc035b66923ccec32e8045fd2281fd78089b6a98598c13c",
     "manifest.json": "adcb25a026b086f50dc00b684a572c753323757b3a58d0d45b1600b759aed85a",
     "protocol.js": "32ca7849b2175bdceeaa8bf17e3ccd1bc7b9382a64dec90866f8fccf2bf6389a",
