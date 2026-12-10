@@ -191,6 +191,11 @@ class SecurityController:
             raise RuntimeError("no BlueZ adapter")
         self.adapter.Set(ADAPTER_IFACE, "PairableTimeout", dbus.UInt32(seconds))
         self.adapter.Set(ADAPTER_IFACE, "Pairable", dbus.Boolean(True))
+        # BlueZ's per-advertisement Discoverable property is not enough for
+        # Android's Bluetooth settings scan on every adapter. Set the
+        # adapter-level flags too, bounded by the same timeout.
+        self.adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(seconds))
+        self.adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(True))
         self.deadline = self.clock() + seconds
         self.pairable_stable = None
         if self.advertising is not None:
@@ -204,6 +209,8 @@ class SecurityController:
             try:
                 self.adapter.Set(ADAPTER_IFACE, "Pairable", dbus.Boolean(False))
                 self.adapter.Set(ADAPTER_IFACE, "PairableTimeout", dbus.UInt32(0))
+                self.adapter.Set(ADAPTER_IFACE, "Discoverable", dbus.Boolean(False))
+                self.adapter.Set(ADAPTER_IFACE, "DiscoverableTimeout", dbus.UInt32(0))
             except Exception as error:
                 logging.warning("Could not close pairing window: %s", error)
         if self.advertising is not None:

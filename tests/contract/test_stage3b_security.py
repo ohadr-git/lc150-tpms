@@ -222,6 +222,15 @@ class Stage3BSecurityTests(unittest.TestCase):
         controller.close_pairing_window()
         self.assertFalse(controller.status()["open"])
         self.assertIn(("org.bluez.Adapter1", "Pairable", False), adapter.writes)
+        self.assertIn(("org.bluez.Adapter1", "Discoverable", False), adapter.writes)
+        self.assertIn(("org.bluez.Adapter1", "DiscoverableTimeout", 0), adapter.writes)
+
+    def test_pairing_window_makes_adapter_discoverable(self):
+        adapter = FakeProperties()
+        controller = SecurityController(adapter_properties=adapter)
+        controller.open_pairing_window(60)
+        self.assertIn(("org.bluez.Adapter1", "DiscoverableTimeout", 60), adapter.writes)
+        self.assertIn(("org.bluez.Adapter1", "Discoverable", True), adapter.writes)
 
     def test_close_pairing_window_reads_until_pairable_false(self):
         now = [0.0]
