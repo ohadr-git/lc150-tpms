@@ -19,6 +19,10 @@ OUTPUTS = {"sw.js", "asset-manifest.json", "app-version.js", "limits.js"}
 # is fetched from the network by design; sw.js is the worker itself.
 CACHED_OUTPUTS = ("app-version.js", "limits.js")
 
+# Git and GitHub Pages serve text with LF endings. Hashing LF-normalized text
+# keeps the manifest identical on Windows and Linux checkouts.
+TEXT_ASSET_SUFFIXES = {".css", ".html", ".js", ".json", ".svg", ".webmanifest"}
+
 
 def render_app_version(version):
     """The version baked into the code the browser runs. The header and the
@@ -53,7 +57,10 @@ def collect_assets(web_dir):
         relative = path.relative_to(web_dir).as_posix()
         if relative in OUTPUTS:
             continue
-        assets[relative] = sha256(path.read_bytes())
+        data = path.read_bytes()
+        if path.suffix.lower() in TEXT_ASSET_SUFFIXES:
+            data = data.replace(b"\r\n", b"\n")
+        assets[relative] = sha256(data)
     return assets
 
 

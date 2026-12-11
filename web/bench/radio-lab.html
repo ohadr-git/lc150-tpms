@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LC150 Radio Lab</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0b0e14; color: #f4f6fb; margin: 0; padding: 16px; }
+    button { margin: 4px 4px 4px 0; padding: 12px 14px; font-weight: 700; border: 0; border-radius: 6px; }
+    button:disabled { opacity: 0.45; }
+    .primary { background: #35d07f; color: #062415; }
+    .stop { background: #ff7b72; color: #2b0907; }
+    .secondary { background: #263247; color: #f4f6fb; }
+    .panel { background: #141923; border-radius: 8px; padding: 12px; margin: 12px 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .label { color: #9eacbf; font-size: 0.85rem; }
+    .value { font-weight: 700; overflow-wrap: anywhere; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 7px 5px; border-bottom: 1px solid #2b3547; vertical-align: top; }
+    th { color: #9eacbf; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #0b0e14; padding: 10px; border-radius: 6px; max-height: 220px; overflow: auto; }
+    #connection, #test-state { font-weight: 800; }
+    .error { color: #ff9c94; }
+  </style>
+</head>
+<body>
+  <h1>LC150 Radio Lab</h1>
+  <p>Connection: <span id="connection">IDLE</span></p>
+
+  <div class="panel">
+    <button id="connect" class="secondary">CONNECT</button>
+    <button id="disconnect" class="secondary">DISCONNECT</button>
+    <button id="start" class="primary">START TEST</button>
+    <button id="stop" class="stop">STOP TEST</button>
+  </div>
+
+  <div class="panel grid">
+    <div><div class="label">Test state</div><div id="test-state" class="value">IDLE</div></div>
+    <div><div class="label">Session</div><div id="session" class="value">—</div></div>
+    <div><div class="label">Radio</div><div id="radio" class="value">stopped</div></div>
+    <div><div class="label">Readings</div><div id="counts" class="value">0</div></div>
+    <div><div class="label">Selected sensor</div><div id="selected" class="value">—</div></div>
+    <div><div class="label">Frequency</div><div id="frequency" class="value">—</div></div>
+  </div>
+
+  <p id="error" class="error" role="alert"></p>
+
+  <div class="panel">
+    <h2>Discovered sensors</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Model</th><th>Pressure</th><th>Temp</th><th>RSSI</th><th>Seen</th><th></th></tr></thead>
+      <tbody id="sensors"></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>Selected sensor history</h2>
+    <table>
+      <thead><tr><th>Time</th><th>Pressure</th><th>Temp</th><th>RSSI</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>Event log</h2>
+    <pre id="log"></pre>
+  </div>
+
+  <script type="module">
+    import { BleClient, ConnectionState } from "../ble-client.js";
+
+    const POLL_LIMIT = 10;
+    const MAX_LOG_LINES = 200;
+    const byId = (id) => document.getElementById(id);
+    const logElement = byId("log");
+    const logLines = [];
+    let sessionId = null;
+    let selectedSensor = null;
+    let lastSeq = 0;
+    let rows = new Map();
+    let polling = false;
+
+    const client = new BleClient({
+      onStateChange: (state, detail) => {
+        byId("connection").textContent = state;
+        if (state === ConnectionState.READY) {
+          appendLog("connected");
+          refresh(true);
+        } else if (state === ConnectionState.IDLE || state === ConnectionState.ERROR) {
+          appendLog(`connection ${state} ${detail.reason || ""}`.trim());
+        }
+      },
+      onTelemetry: () => refresh(false),
+      onProtocolError: (error) => appendLog(`protocol ${error.code || error.message}`),
+    });
+
+    function appendLog(line) {
+      logLines.push(`${new Date().toISOString()} ${line}`);
+      while (logLines.length > MAX_LOG_LINES) logLines.shift();
+      logElement.textContent = logLines.join("\n");
+      logElement.scrollTop = logElement.scrollHeight;
+    }
+
+    function cell(text) {
+      const element = document.createElement("td");
+      element.textContent = text;
+      return element;
+    }
+
+    function formatNumber(value, suffix = "") {
+      return typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(1)}${suffix}` : "—";
+    }
+
+    function formatTime(value) {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString();
+    }
+
+    function showStatus(status) {
+      if (status.session_id !== sessionId) {
+        sessionId = status.session_id;
+        selectedSensor = status.selected_sensor || null;
+        lastSeq = 0;
+        rows = new Map();
+      }
+      if (status.selected_sensor !== undefined) selectedSensor = status.selected_sensor;
+      byId("test-state").textContent = status.state || "IDLE";
+      byId("session").textContent = status.session_id || "—";
+      byId("radio").textContent = status.radio && status.radio.running ? `running (PID ${status.radio.pid})` : "stopped";
+      byId("counts").textContent = `${status.reading_count || 0} total / ${status.tpms_count || 0} TPMS`;
+      byId("selected").textContent = selectedSensor || "—";
+      byId("frequency").textContent = status.settings ? `${(status.settings.frequency_hz / 1_000_000).toFixed(3)} MHz` : "—";
+      byId("error").textContent = status.last_error || "";
+      byId("start").disabled = status.state === "STARTING" || status.state === "RECORDING" || status.state === "STOPPING";
+      byId("stop").disabled = !status.session_id || status.state === "IDLE" || status.state === "COMPLETE";
+      renderSensors(status.sensors || {}, status.state);
+      renderHistory();
+    }
+
+    function renderSensors(sensors, state) {
+      const body = byId("sensors");
+      body.replaceChildren();
+      const entries = Object.entries(sensors);
+      if (entries.length === 0) {
+        const row = document.createElement("tr");
+        const empty = cell("No TPMS IDs received yet");
+        empty.colSpan = 7;
+        row.append(empty);
+        body.append(row);
+        return;
+      }
+      for (const [sensorId, sensor] of entries) {
+        const row = document.createElement("tr");
+        row.append(
+          cell(sensorId),
+          cell(sensor.model || "—"),
+          cell(formatNumber(sensor.psi, " PSI")),
+          cell(formatNumber(sensor.temp_c, " °C")),
+          cell(formatNumber(sensor.rssi, " dB")),
+          cell(String(sensor.count || 0)),
+        );
+        const action = document.createElement("td");
+        const button = document.createElement("button");
+        button.className = "secondary";
+        button.textContent = sensorId === selectedSensor ? "SELECTED" : "SELECT";
+        button.disabled = state !== "RECORDING" || sensorId === selectedSensor;
+        button.onclick = () => selectSensor(sensorId);
+        action.append(button);
+        row.append(action);
+        body.append(row);
+      }
+    }
+
+    function renderHistory() {
+      const body = byId("history");
+      body.replaceChildren();
+      const selectedRows = Array.from(rows.values())
+        .filter((row) => row.sensor_id === selectedSensor)
+        .slice(-20)
+        .reverse();
+      if (selectedRows.length === 0) {
+        const row = document.createElement("tr");
+        const empty = cell(selectedSensor ? "No rows for this sensor yet" : "Select a sensor ID");
+        empty.colSpan = 4;
+        row.append(empty);
+        body.append(row);
+        return;
+      }
+      for (const reading of selectedRows) {
+        const row = document.createElement("tr");
+        row.append(
+          cell(formatTime(reading.received_utc)),
+          cell(formatNumber(reading.psi, " PSI")),
+          cell(formatNumber(reading.temp_c, " °C")),
+          cell(formatNumber(reading.rssi, " dB")),
+        );
+        body.append(row);
+      }
+    }
+
+    function applyRecent(result) {
+      if (result.gap) appendLog("display gap: full data remains on the Pi");
+      for (const row of result.rows || []) rows.set(row.seq, row);
+      lastSeq = result.last_seq || lastSeq;
+      renderHistory();
+    }
+
+    async function refresh(reset) {
+      if (polling || client.state !== ConnectionState.READY) return;
+      polling = true;
+      try {
+        if (reset) {
+          lastSeq = 0;
+          rows = new Map();
+        }
+        const status = await client.sendCommand("radio_lab.status", {});
+        showStatus(status);
+        if (status.session_id) {
+          const result = await client.sendCommand("radio_lab.recent", {
+            session_id: status.session_id,
+            after_seq: lastSeq,
+            limit: POLL_LIMIT,
+          });
+          applyRecent(result);
+        }
+      } catch (error) {
+        appendLog(`refresh ${error.code || error.message}`);
+      } finally {
+        polling = false;
+      }
+    }
+
+    async function selectSensor(sensorId) {
+      if (!sessionId) return;
+      try {
+        const result = await client.sendCommand("radio_lab.select", {
+          session_id: sessionId,
+          sensor_id: sensorId,
+        });
+        selectedSensor = result.selected_sensor;
+        appendLog(`selected ${selectedSensor}`);
+        await refresh(false);
+      } catch (error) {
+        appendLog(`select ${error.code || error.message}`);
+      }
+    }
+
+    byId("connect").onclick = async () => {
+      if (!navigator.bluetooth) {
+        appendLog("Web Bluetooth is unavailable");
+        return;
+      }
+      const connected = await client.connect({ userInitiated: true });
+      if (!connected) appendLog("connect did not complete");
+    };
+
+    byId("disconnect").onclick = async () => {
+      await client.disconnect();
+      appendLog("disconnected; the Pi session is unchanged");
+    };
+
+    byId("start").onclick = async () => {
+      byId("start").disabled = true;
+      try {
+        const status = await client.sendCommand("radio_lab.start", {});
+        showStatus(status);
+        appendLog(`test ${status.state.toLowerCase()}`);
+        await refresh(true);
+      } catch (error) {
+        appendLog(`start ${error.code || error.message}`);
+        byId("start").disabled = false;
+      }
+    };
+
+    byId("stop").onclick = async () => {
+      byId("stop").disabled = true;
+      try {
+        const status = await client.sendCommand("radio_lab.stop", {});
+        showStatus(status);
+        appendLog(`test ${status.state.toLowerCase()}`);
+      } catch (error) {
+        appendLog(`stop ${error.code || error.message}`);
+      }
+    };
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("../sw.js").catch((error) => {
+        appendLog(`offline cache ${error.message}`);
+      });
+    }
+
+    appendLog(`loaded state=${ConnectionState.IDLE}`);
+    showStatus({ state: "IDLE", sensors: {} });
+  </script>
+</body>
+</html>

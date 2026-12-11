@@ -25,7 +25,14 @@ MAX_NOTIFICATION_BYTES = 8192
 MAX_ERROR_MESSAGE_CHARS = 120
 COMMAND_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 COMMAND_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
-READ_ONLY_COMMANDS = frozenset({"ping", "hello", "profile.list", "profile.get"})
+READ_ONLY_COMMANDS = frozenset({
+    "ping",
+    "hello",
+    "profile.list",
+    "profile.get",
+    "radio_lab.status",
+    "radio_lab.recent",
+})
 
 
 def is_read_only_command(command):

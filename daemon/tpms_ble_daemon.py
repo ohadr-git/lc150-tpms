@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os, sys, time, json, math, logging, threading, copy
+import atexit
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 
@@ -30,6 +31,7 @@ try:
         snapshot_tires,
         stale_after_seconds,
     )
+    from radio_lab import RadioLabController, RadioLabError
 except ImportError:
     from daemon.tpms_config import ConfigError, ConfigStore, default_config, known_thresholds, validate_config
     from daemon.tpms_protocol import (
@@ -57,6 +59,7 @@ except ImportError:
         snapshot_tires,
         stale_after_seconds,
     )
+    from daemon.radio_lab import RadioLabController, RadioLabError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -95,6 +98,7 @@ receiver_source = "none"
 receiver_status = "not_configured"
 receiver = None
 receiver_thread = None
+radio_lab = RadioLabController()
 
 DEFAULT_CONFIG = default_config()
 config_store = None
@@ -408,6 +412,13 @@ def _leave_offroad_if_disabled():
         _set_system_mode("HIGHWAY")
 
 
+def _radio_lab_call(function, *args):
+    try:
+        return function(*args)
+    except RadioLabError as error:
+        raise ProtocolError(error.code, error.message) from error
+
+
 def _apply_command(command, payload):
     """Validate a command and stage its change.
 
@@ -419,6 +430,30 @@ def _apply_command(command, payload):
     global config_data
     if command == "ping":
         return {"pong": True}, False, []
+
+    if command == "radio_lab.start":
+        return _radio_lab_call(radio_lab.start), False, []
+
+    if command == "radio_lab.stop":
+        return _radio_lab_call(radio_lab.stop), False, []
+
+    if command == "radio_lab.status":
+        return _radio_lab_call(radio_lab.status), False, []
+
+    if command == "radio_lab.select":
+        return _radio_lab_call(
+            radio_lab.select_sensor,
+            payload.get("session_id"),
+            payload.get("sensor_id"),
+        ), False, []
+
+    if command == "radio_lab.recent":
+        return _radio_lab_call(
+            radio_lab.recent,
+            payload.get("session_id"),
+            payload.get("after_seq", 0),
+            payload.get("limit", 10),
+        ), False, []
 
     if command == "hello":
         return {
@@ -905,6 +940,7 @@ def telemetry_loop(stop_event=None, interval=TELEMETRY_INTERVAL_SEC):
 
 def main():
     global security_controller, receiver_thread
+    atexit.register(radio_lab.shutdown)
     load_config()
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     # dbus-python documents this as required before a second thread starts.
