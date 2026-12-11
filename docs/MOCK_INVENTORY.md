@@ -12,7 +12,7 @@ Action meanings:
 | `simulated-receiver` | `daemon/tpms_receiver.py` (`SimulatedReceiver`) | Random pressures for mapped sensors; fake learn frames with new IDs | Nothing; the live receiver supplies real frames | keep-dev |
 | `replay-receiver` | `daemon/tpms_receiver.py` (`ReplayReceiver`) | Recorded or synthetic JSONL frames | Nothing; used for regression tests with captured frames | keep-dev |
 | `dev-receiver-selection` | `daemon/tpms_ble_daemon.py` (`configure_receiver`) | Allows `TPMS_RECEIVER=simulated` and `replay` | Add the `live` branch beside them | keep-dev |
-| `wizard-first-unassigned-policy` | `daemon/tpms_wizard.py` (`FirstUnassignedPolicy`) | Binds the first unknown sensor ID heard | A live policy that confirms the target tyre (for example pressure drop plus signal strength plus repeated frames) | keep-dev |
+| `wizard-first-unassigned-policy` | `daemon/tpms_wizard.py` (`FirstUnassignedPolicy`) | Proposes the first unknown sensor ID heard, then waits for Confirm or Skip | A live policy that confirms the target tyre (for example pressure drop plus signal strength plus repeated frames) | keep-dev |
 | `learn-policy-selection` | `daemon/tpms_ble_daemon.py` (`make_learn_policy`) | Always returns the mock policy | Return the live policy when `receiver_source == "live"` | remove-before-live |
 | `detect-button` | `web/index.html` (`#btn-detect`) | Button that asks the simulator for a fake detect frame | Nothing; it is hidden unless the wizard payload reports `detect_supported` | keep-dev |
 | `detect-request` | `web/app.js` (`requestDetect`) | Sends `wizard.request_detect` | Nothing; the daemon refuses it for non-simulated sources | keep-dev |

@@ -179,10 +179,12 @@
     <div class="modal-box" style="text-align:center;">
       <h4 style="color:var(--offroad); margin-bottom:6px;" id="wiz-profile-title">CALIBRATION</h4>
       <h2 id="wiz-step-name" style="margin-bottom:10px;">STEP</h2>
-      <p id="wiz-hint" style="font-size:12px; color:var(--text-muted); margin-bottom:18px;">Waiting for sensor…</p>
+      <p id="wiz-hint" style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">Waiting for sensor…</p>
+      <p id="wiz-candidate" style="font-size:13px; font-weight:700; margin-bottom:12px;"></p>
       <!-- MOCK-SDR:detect-button -->
-      <button class="btn-primary" id="btn-detect" style="width:100%; margin-bottom:8px; padding:12px 0; display:none;">SEND SIMULATED DETECT</button>
-      <button id="btn-wiz-cancel" style="width:100%; background:var(--alert);">CANCEL</button>
+      <button class="btn-primary" id="btn-detect" style="width:100%; margin-bottom:8px; padding:12px 0; display:none;">REQUEST DETECT</button>
+      <button class="btn-primary" id="btn-wiz-confirm" style="width:100%; margin-bottom:8px; padding:12px 0;" disabled>CONFIRM</button>
+      <button id="btn-wiz-skip" style="width:100%; background:#334155;">SKIP WHEEL</button>
     </div>
   </div>
 

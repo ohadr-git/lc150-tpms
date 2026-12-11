@@ -69,6 +69,8 @@ export class App {
     // another phone (or an old one) is not announced as our own.
     this.wizardActiveLocally = false;
     this.lastWizardErrorSeq = null;
+    this.wizardStep = null;
+    this.wizardCandidate = null;
     // Telemetry no longer lists profiles; these hold the last profile.list and
     // profile.get results and the config_revision they were read at.
     this.profileList = null;
@@ -121,7 +123,8 @@ export class App {
     this.bind("btn-close-manual-bind", () => this.openProfileHub(this.targetProfileId));
     this.bind("btn-save-manual-bind", () => this.saveManualBind());
     this.bind("btn-detect", () => this.requestDetect());
-    this.bind("btn-wiz-cancel", () => this.wizardCancel());
+    this.bind("btn-wiz-confirm", () => this.wizardConfirm());
+    this.bind("btn-wiz-skip", () => this.wizardSkip());
     this.bind("menu-btn-units", () => this.openUnits());
     this.bind("btn-close-units", () => this.closeUnits());
     this.bindUnitPills("unit-pills-p", "pressureUnit");
@@ -514,11 +517,18 @@ export class App {
     }
   }
 
-  async wizardCancel() {
-    this.wizardActiveLocally = false;
+  async wizardConfirm() {
+    await this.sendWizardStep("wizard.confirm");
+  }
+
+  async wizardSkip() {
+    await this.sendWizardStep("wizard.skip");
+  }
+
+  async sendWizardStep(command) {
+    if (!Number.isInteger(this.wizardStep)) return;
     try {
-      await this.runCommand("wizard.cancel", {});
-      this.closeModals();
+      await this.runCommand(command, { step: this.wizardStep });
     } catch (error) {
       // surfaced
     }
@@ -634,13 +644,35 @@ export class App {
         `${String(message.wizard_profile_name || "Vehicle").toUpperCase()} CALIBRATION`;
       this.document.getElementById("wiz-step-name").textContent =
         `STEP ${message.step_num}/${message.total_steps}: ${message.step}`;
+      this.wizardStep = Number.isInteger(message.step_num) ? message.step_num - 1 : null;
+      this.wizardCandidate = message.wizard_candidate || null;
+      const candidateNode = this.document.getElementById("wiz-candidate");
+      if (candidateNode) {
+        candidateNode.textContent = this.wizardCandidate
+          ? `Candidate sensor: ${this.wizardCandidate}`
+          : "No candidate yet.";
+      }
+      const confirm = this.document.getElementById("btn-wiz-confirm");
+      if (confirm) confirm.disabled = !this.wizardCandidate;
+      const skip = this.document.getElementById("btn-wiz-skip");
+      if (skip) skip.disabled = false;
       const detect = this.document.getElementById("btn-detect");
-      if (detect) detect.style.display = message.detect_supported ? "" : "none";
+      if (detect) {
+        detect.style.display = message.detect_supported ? "" : "none";
+        detect.disabled = Boolean(this.wizardCandidate);
+      }
+      const saved = message.wizard_saved_sensor;
       const hint = this.document.getElementById("wiz-hint");
       if (hint) {
-        hint.textContent = message.detect_supported
-          ? "Simulated source: send a detect frame for this wheel."
-          : "Waiting for sensor…";
+        if (this.wizardCandidate) {
+          hint.textContent = "Confirm this sensor, or skip to keep the saved one.";
+        } else if (saved) {
+          hint.textContent = `Saved sensor: ${saved}. Skip keeps it.`;
+        } else {
+          hint.textContent = message.detect_supported
+            ? "Request a detect frame for this wheel."
+            : "Waiting for sensor. Skip keeps this wheel unchanged.";
+        }
       }
       if (!this.document.getElementById("modal-wiz").classList.contains("active")) {
         this.openModal("modal-wiz");

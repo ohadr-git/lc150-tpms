@@ -419,6 +419,68 @@ def _radio_lab_call(function, *args):
         raise ProtocolError(error.code, error.message) from error
 
 
+def _wizard_advance(payload, confirm):
+    """Apply one confirm/skip step to a copy of the active wizard.
+
+    Returns (result, candidate_config, needs_save, effects). The caller
+    installs candidate_config only when needs_save is true; runtime wizard
+    state changes stay in effects so a failed save leaves the session intact.
+    """
+    if APP_STATE != "WIZARD" or wizard is None:
+        raise ProtocolError("WIZARD_INACTIVE", "pairing wizard is not active")
+    step = payload.get("step")
+    if isinstance(step, bool) or not isinstance(step, int):
+        raise ProtocolError("INVALID_PAYLOAD", "step must be an integer")
+    updated = copy.deepcopy(wizard)
+    try:
+        if confirm:
+            sensor_id, wheel = updated.confirm(step)
+        else:
+            wheel = updated.skip(step)
+            sensor_id = None
+    except ValueError as error:
+        message = str(error)
+        if "stale" in message:
+            code = "STALE_STEP"
+        elif "no candidate" in message:
+            code = "NO_CANDIDATE"
+        else:
+            code = "WIZARD_INACTIVE"
+        raise ProtocolError(code, message) from error
+
+    result = {"wheel": wheel, "step": updated.step, "completed": updated.completed}
+    if confirm:
+        result["sensor_id"] = sensor_id
+
+    candidate_config = None
+    needs_save = False
+    if updated.completed and updated.result_sensors():
+        candidate_config = copy.deepcopy(config_data)
+        profile = candidate_config["profiles"][updated.profile_id]
+        merged = dict(profile.get("sensors", {}))
+        bound = updated.result_sensors()
+        # Confirming a sensor replaces the old sensor on that wheel. Skipped
+        # wheels are not in bound, so their saved sensors stay untouched.
+        bound_wheels = set(bound.values())
+        merged = {
+            sensor_id: wheel for sensor_id, wheel in merged.items() if wheel not in bound_wheels
+        }
+        merged.update(bound)
+        needs_save = merged != config_data["profiles"][updated.profile_id].get("sensors", {})
+        profile["sensors"] = merged
+        candidate_config = _validated_candidate(candidate_config)
+        if not needs_save:
+            candidate_config = None
+
+    effects = [
+        (_set_wizard, (None if updated.completed else updated,)),
+        (_set_app_state, ("MONITOR" if updated.completed else "WIZARD",)),
+    ]
+    if updated.completed and updated.profile_id == config_data.get("active_profile"):
+        effects.append((_reset_readings_if_active, (updated.profile_id,)))
+    return result, candidate_config, needs_save, effects
+
+
 def _apply_command(command, payload):
     """Validate a command and stage its change.
 
@@ -580,6 +642,7 @@ def _apply_command(command, payload):
             profile.get("wheels", []),
             known_ids,
             make_learn_policy(),
+            existing_sensors=profile.get("sensors", {}),
         )
         return {"id": profile_id, "policy": new_wizard.policy.name}, False, [
             (_set_wizard_error, (None,)),
@@ -593,6 +656,18 @@ def _apply_command(command, payload):
             (_set_wizard, (None,)),
             (_set_app_state, ("MONITOR",)),
         ]
+
+    if command == "wizard.confirm":
+        result, candidate_config, needs_save, effects = _wizard_advance(payload, True)
+        if candidate_config is not None:
+            config_data = candidate_config
+        return result, needs_save, effects
+
+    if command == "wizard.skip":
+        result, candidate_config, needs_save, effects = _wizard_advance(payload, False)
+        if candidate_config is not None:
+            config_data = candidate_config
+        return result, needs_save, effects
 
     if command == "wizard.request_detect":
         if APP_STATE != "WIZARD" or wizard is None:
@@ -627,6 +702,8 @@ def execute_command(command, payload, command_id=None):
         else:
             if needs_save and not persist_config():
                 config_data = snapshot
+                if command in {"wizard.confirm", "wizard.skip"}:
+                    _set_wizard_error("SAVE_FAILED")
                 response = error_response(
                     command_id,
                     "SAVE_FAILED",
@@ -789,33 +866,14 @@ def make_learn_policy():
 
 
 def _offer_to_wizard(reading):
-    """Feed a reading to an active wizard; persist when it completes.
+    """Offer a receiver reading as this wheel's candidate.
 
-    Caller holds state_lock.
+    Binding happens only when the phone sends wizard.confirm. Caller holds
+    state_lock.
     """
-    global APP_STATE, wizard, config_data
     if APP_STATE != "WIZARD" or wizard is None:
         return
-    if wizard.offer(reading) is None or not wizard.completed:
-        return
-    snapshot = copy.deepcopy(config_data)
-    try:
-        config_data["profiles"][wizard.profile_id]["sensors"] = wizard.result_sensors()
-        config_data = validate_config(config_data)
-    except (ConfigError, KeyError) as error:
-        config_data = snapshot
-        _set_wizard_error(bounded_text(f"INVALID_RESULT: {error}"))
-        logging.error("Wizard result rejected: %s", error)
-    else:
-        if persist_config():
-            _set_wizard_error(None)
-            if wizard.profile_id == config_data.get("active_profile"):
-                reset_readings()
-        else:
-            config_data = snapshot
-            _set_wizard_error("SAVE_FAILED")
-    wizard = None
-    APP_STATE = "MONITOR"
+    wizard.offer(reading)
 
 
 def on_receiver_reading(reading):
@@ -900,6 +958,8 @@ def build_telemetry_payload():
                 "wizard_policy": wizard.policy.name,
                 "wizard_error": wizard_error,
                 "wizard_error_seq": wizard_error_seq,
+                "wizard_candidate": wizard.candidate,
+                "wizard_saved_sensor": wizard.current_sensor_id,
                 "detect_supported": bool(getattr(receiver, "supports_learn_request", False)),
                 "step": wizard.current_wheel or "DONE",
                 "step_num": wizard.step + 1,
