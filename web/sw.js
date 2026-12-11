@@ -3,7 +3,7 @@
 // running code always matches its baked app-version.js. A new worker installs
 // in the background and takes over only when the page sends SKIP_WAITING, which
 // the updater does when the app is idle.
-const CACHE_NAME = "lc150-tpms-v1.1-offline-b1-788f2dd0c32b6f86";
+const CACHE_NAME = "lc150-tpms-v1.1-offline-b1-9b032004d1d59af0";
 const CACHE_PREFIX = "lc150-tpms-";
 const BUILD = 1;
 const VERSION = "v1.1-offline";
