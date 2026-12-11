@@ -21,7 +21,7 @@ ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/var/lib/lc150-tpms /run/lc150-tpms
 ReadOnlyPaths=${INSTALL_DIR}
-RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH
+RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH AF_NETLINK
 CapabilityBoundingSet=
 AmbientCapabilities=
 
