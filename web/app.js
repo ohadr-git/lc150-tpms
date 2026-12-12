@@ -71,6 +71,8 @@ export class App {
     this.lastWizardErrorSeq = null;
     this.wizardStep = null;
     this.wizardCandidate = null;
+    this.wizardSession = null;
+    this.wizardCandidateDetails = null;
     // Telemetry no longer lists profiles; these hold the last profile.list and
     // profile.get results and the config_revision they were read at.
     this.profileList = null;
@@ -89,6 +91,7 @@ export class App {
           // A reconnect must not replay an error from the previous session.
           this.lastWizardErrorSeq = null;
           this.wizardActiveLocally = false;
+          this.wizardSession = null;
         }
         this.renderConnection();
       },
@@ -381,7 +384,8 @@ export class App {
       if (!current) return;
       this.wizardActiveLocally = true;
       try {
-        await this.runCommand("profile.wizard_start", { id: current.id });
+        const result = await this.runCommand("profile.wizard_start", { id: current.id });
+        if (result && typeof result.session === "string") this.wizardSession = result.session;
         this.closeModals();
       } catch (error) {
         this.wizardActiveLocally = false;
@@ -526,9 +530,9 @@ export class App {
   }
 
   async sendWizardStep(command) {
-    if (!Number.isInteger(this.wizardStep)) return;
+    if (!Number.isInteger(this.wizardStep) || typeof this.wizardSession !== "string") return;
     try {
-      await this.runCommand(command, { step: this.wizardStep });
+      await this.runCommand(command, { step: this.wizardStep, session: this.wizardSession });
     } catch (error) {
       // surfaced
     }
@@ -645,12 +649,49 @@ export class App {
       this.document.getElementById("wiz-step-name").textContent =
         `STEP ${message.step_num}/${message.total_steps}: ${message.step}`;
       this.wizardStep = Number.isInteger(message.step_num) ? message.step_num - 1 : null;
+      this.wizardSession = typeof message.wizard_session === "string" ? message.wizard_session : null;
       this.wizardCandidate = message.wizard_candidate || null;
+      this.wizardCandidateDetails = {
+        protocol: message.wizard_candidate_protocol,
+        rssi: message.wizard_candidate_rssi,
+        sightings: message.wizard_candidate_sightings,
+        lastSeen: message.wizard_candidate_last_seen_sec,
+      };
       const candidateNode = this.document.getElementById("wiz-candidate");
       if (candidateNode) {
         candidateNode.textContent = this.wizardCandidate
           ? `Candidate sensor: ${this.wizardCandidate}`
           : "No candidate yet.";
+      }
+      const detailsNode = this.document.getElementById("wiz-candidate-details");
+      if (detailsNode) {
+        const details = [];
+        if (Number.isInteger(this.wizardCandidateDetails.protocol)) {
+          details.push(`Protocol ${this.wizardCandidateDetails.protocol}`);
+        }
+        if (Number.isFinite(this.wizardCandidateDetails.rssi)) {
+          details.push(`RSSI ${this.wizardCandidateDetails.rssi} dB`);
+        }
+        if (Number.isInteger(this.wizardCandidateDetails.sightings)) {
+          const count = this.wizardCandidateDetails.sightings;
+          details.push(`${count} sighting${count === 1 ? "" : "s"}`);
+        }
+        if (Number.isInteger(this.wizardCandidateDetails.lastSeen)) {
+          details.push(`seen ${this.wizardCandidateDetails.lastSeen}s ago`);
+        }
+        detailsNode.textContent = this.wizardCandidate ? details.join(" · ") : "";
+      }
+      const radioNode = this.document.getElementById("wiz-radio-status");
+      if (radioNode) {
+        if (message.receiver_status === "fault") {
+          radioNode.textContent = "Radio fault: check the RTL-SDR.";
+        } else if (message.receiver_status === "degraded") {
+          radioNode.textContent = "Radio is receiving invalid frames.";
+        } else if (message.receiver_status === "starting") {
+          radioNode.textContent = "Starting radio…";
+        } else {
+          radioNode.textContent = "";
+        }
       }
       const confirm = this.document.getElementById("btn-wiz-confirm");
       if (confirm) confirm.disabled = !this.wizardCandidate;
@@ -716,6 +757,10 @@ export class App {
   closeWizardIfOpen() {
     const wizard = this.document.getElementById("modal-wiz");
     if (wizard) wizard.classList.remove("active");
+    this.wizardSession = null;
+    this.wizardStep = null;
+    this.wizardCandidate = null;
+    this.wizardCandidateDetails = null;
   }
 
   renderTires(message) {

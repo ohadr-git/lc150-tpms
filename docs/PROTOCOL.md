@@ -67,11 +67,11 @@ The web client starts command IDs with a random prefix chosen per page load, so 
 | `profile.thresholds` | `{"id":"...","thresholds":{...}}` | Updates and validates thresholds. |
 | `profile.rotate` | `{"id":"...","swap_map":{"FL":"RL"}}` | Remaps sensors and validates the resulting layout. |
 | `profile.bind` | `{"id":"...","wheel":"FL","sensor_id":"04D3C1"}` | Binds a sensor ID to a wheel. |
-| `profile.wizard_start` | `{"id":"..."}` | Starts the pairing wizard for a profile. Returns the learn policy name. |
+| `profile.wizard_start` | `{"id":"..."}` | Starts the pairing wizard for a profile. Returns the learn policy name and a random `session` token. |
 | `wizard.cancel` | `{}` | Cancels the whole wizard without saving. |
 | `wizard.request_detect` | `{}` | Asks the receiver for a candidate detect frame. Only the simulated receiver supports it; others return `NOT_SUPPORTED`. |
-| `wizard.confirm` | `{"step": n}` | Binds the candidate to the current wheel and advances. Fails with `NO_CANDIDATE` if none is shown, or `STALE_STEP` if the wheel already changed. |
-| `wizard.skip` | `{"step": n}` | Advances without changing the current wheel's saved sensor. |
+| `wizard.confirm` | `{"step": n, "session": "..."}` | Binds the candidate to the current wheel and advances. Fails with `STALE_SESSION` for an old wizard, `NO_CANDIDATE` if none is shown, or `STALE_STEP` if the wheel already changed. |
+| `wizard.skip` | `{"step": n, "session": "..."}` | Advances without changing the current wheel's saved sensor. Also rejects an old session or step. |
 | `mode.toggle` | `{}` | Toggles highway/off-road when allowed. |
 
 The wizard offers a candidate sensor for each wheel in the profile's preset order. `wizard.confirm` binds it; `wizard.skip` leaves the wheel's saved sensor unchanged. Nothing is saved until the last wheel. The daemon then merges the new bindings into the profile's existing sensor map, so skipped wheels are preserved. If every wheel is skipped, the config is not written. A failed save is reported as `wizard_error` (`SAVE_FAILED`) and the wizard stays on the last step for retry. Starting or cancelling a wizard clears `wizard_error`. `wizard_error_seq` increases on every start, cancel and result, so a client shows an error once, when the number changes, even if the same error repeats.
@@ -90,13 +90,13 @@ Both states carry `v`, `state`, `config_status`, `config_save_status`, `config_r
 
 `MONITOR` also carries `simulated`, `mode`, `active_profile`, and the active profile's `name`, `asset`, `layout`, `wheels` and `thresholds`, plus `tires`. Telemetry does not list the other profiles: read them with `profile.list` and `profile.get`, and read them again when `config_revision` changes.
 
-`WIZARD` also carries `wizard_profile_id`, `wizard_profile_name`, `wizard_policy`, `wizard_candidate`, `wizard_saved_sensor`, `detect_supported`, `step`, `step_num`, `total_steps`, `asset` and `layout`.
+`WIZARD` also carries `wizard_profile_id`, `wizard_profile_name`, `wizard_policy`, `wizard_session`, `wizard_candidate`, `wizard_candidate_protocol`, `wizard_candidate_rssi`, `wizard_candidate_sightings`, `wizard_candidate_last_seen_sec`, `wizard_saved_sensor`, `detect_supported`, `step`, `step_num`, `total_steps`, `asset` and `layout`. The session token must be echoed by `wizard.confirm` and `wizard.skip`; a command from an older wizard is rejected.
 
 Monitoring fields:
 
-- `source`: `none`, `simulated` or `replay`. `live` is reserved.
+- `source`: `none`, `simulated`, `replay` or `live`. Live input comes from one supervised `rtl_433` child and requires the radio config section.
 - `simulated`: true only for simulated data.
-- `receiver_status`: receiver health such as `not_configured`, `running`, `finished` or `fault`.
+- `receiver_status`: receiver health such as `not_configured`, `starting`, `running`, `degraded`, `stopped` or `fault`.
 - `tires.<wheel>.reasons`: all applicable reasons.
 - `tires.<wheel>.primary`: the highest-priority reason.
 - `tires.<wheel>.last_seen_sec`: seconds since the reading arrived, or null.

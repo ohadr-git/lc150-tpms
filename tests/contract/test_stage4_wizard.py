@@ -104,7 +104,8 @@ class DaemonWizardTests(unittest.TestCase):
         self.daemon.on_receiver_reading(reading(sensor_id))
 
     def step(self, command, step, command_id):
-        response = self.daemon.execute_command(command, {"step": step}, command_id)
+        payload = {"step": step, "session": self.daemon.wizard.session_id}
+        response = self.daemon.execute_command(command, payload, command_id)
         self.assertTrue(response["ok"], response)
         return response
 
@@ -180,7 +181,11 @@ class DaemonWizardTests(unittest.TestCase):
         self.propose("111111")
         self.step("wizard.confirm", 0, "c0")
         self.propose("222222")
-        response = self.daemon.execute_command("wizard.confirm", {"step": 1}, "c1")
+        response = self.daemon.execute_command(
+            "wizard.confirm",
+            {"step": 1, "session": self.daemon.wizard.session_id},
+            "c1",
+        )
         self.assertFalse(response["ok"])
         self.assertEqual(response["error"]["code"], "SAVE_FAILED")
         self.assertEqual(self.daemon.config_data["profiles"]["moto_dirt"]["sensors"], before)
@@ -239,7 +244,11 @@ class DaemonWizardTests(unittest.TestCase):
         self.propose("111111")
         self.step("wizard.confirm", 0, "e0")
         self.propose("222222")
-        self.daemon.execute_command("wizard.confirm", {"step": 1}, "e1")
+        self.daemon.execute_command(
+            "wizard.confirm",
+            {"step": 1, "session": self.daemon.wizard.session_id},
+            "e1",
+        )
         self.assertEqual(self.daemon.wizard_error, "SAVE_FAILED")
         failed_seq = self.daemon.wizard_error_seq
         self.persist.return_value = True
@@ -256,7 +265,11 @@ class DaemonWizardTests(unittest.TestCase):
             self.propose(f"{attempt}11111")
             self.step("wizard.confirm", 0, f"r{attempt}a")
             self.propose(f"{attempt}22222")
-            self.daemon.execute_command("wizard.confirm", {"step": 1}, f"r{attempt}b")
+            self.daemon.execute_command(
+                "wizard.confirm",
+                {"step": 1, "session": self.daemon.wizard.session_id},
+                f"r{attempt}b",
+            )
             self.assertEqual(self.daemon.wizard_error, "SAVE_FAILED")
             seqs.append(self.daemon.wizard_error_seq)
         self.assertLess(seqs[0], seqs[1])

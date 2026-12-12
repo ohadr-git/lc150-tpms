@@ -35,6 +35,18 @@ else:  # Direct script execution from the daemon directory.
 SCHEMA_VERSION = 3
 MAX_CONFIG_BYTES = 1024 * 1024
 DEFAULT_MONITORING = {"stale_after_sec": 10.0}
+DEFAULT_RADIO = {
+    "enabled": False,
+    "device": "0",
+    "frequency_hz": 433920000,
+    "sample_rate": 250000,
+    "protocols": [88],
+    "gain": None,
+    "rtl_433_path": "rtl_433",
+    "min_sightings": 2,
+    "sighting_window_sec": 150,
+    "candidate_limit": 8,
+}
 
 # Asset and wheel order per layout, matching the reverted live-SDR branch
 # (commit c4837fd, daemon/tpms_core.py LAYOUTS). Used only to convert that
@@ -98,6 +110,7 @@ BASE_DEFAULT_CONFIG = {
     "schema_version": SCHEMA_VERSION,
     "active_profile": "prado_150",
     "monitoring": {"stale_after_sec": 10.0},
+    "radio": copy.deepcopy(DEFAULT_RADIO),
     "profiles": {
         "prado_150": {
             "name": "Land Cruiser 150",
@@ -379,6 +392,72 @@ def upgrade_raw(raw):
     return copy.deepcopy(raw), f"v{version}"
 
 
+def _validate_radio(radio, errors):
+    if not isinstance(radio, dict):
+        errors.append("radio must be an object")
+        return copy.deepcopy(DEFAULT_RADIO)
+    merged = copy.deepcopy(DEFAULT_RADIO)
+    merged.update(copy.deepcopy(radio))
+
+    if not isinstance(merged.get("enabled"), bool):
+        errors.append("radio.enabled must be boolean")
+
+    device = merged.get("device")
+    if not isinstance(device, str) or not device.strip() or len(device) > 64:
+        errors.append("radio.device must be a non-empty string of at most 64 characters")
+
+    frequency = merged.get("frequency_hz")
+    if isinstance(frequency, bool) or not isinstance(frequency, int) or not 1_000_000 <= frequency <= 2_000_000_000:
+        errors.append("radio.frequency_hz must be an integer between 1000000 and 2000000000")
+
+    sample_rate = merged.get("sample_rate")
+    if isinstance(sample_rate, bool) or not isinstance(sample_rate, int) or not 1 <= sample_rate <= 3_200_000:
+        errors.append("radio.sample_rate must be an integer between 1 and 3200000")
+
+    protocols = merged.get("protocols")
+    if (
+        not isinstance(protocols, list)
+        or not protocols
+        or any(isinstance(protocol, bool) or not isinstance(protocol, int) or not 1 <= protocol <= 999 for protocol in protocols)
+        or len(set(protocols)) != len(protocols)
+    ):
+        errors.append("radio.protocols must be a non-empty list of unique integers between 1 and 999")
+
+    gain = merged.get("gain")
+    if gain is not None and (not _is_number(gain) or not -100 <= gain <= 100):
+        errors.append("radio.gain must be null or a finite number between -100 and 100")
+
+    rtl_433_path = merged.get("rtl_433_path")
+    if (
+        not isinstance(rtl_433_path, str)
+        or not rtl_433_path.strip()
+        or len(rtl_433_path) > 256
+        or "\x00" in rtl_433_path
+    ):
+        errors.append("radio.rtl_433_path must be a non-empty path of at most 256 characters")
+
+    min_sightings = merged.get("min_sightings")
+    if (
+        isinstance(min_sightings, bool)
+        or not isinstance(min_sightings, int)
+        or not 1 <= min_sightings <= 20
+    ):
+        errors.append("radio.min_sightings must be an integer between 1 and 20")
+
+    sighting_window = merged.get("sighting_window_sec")
+    if not _is_number(sighting_window) or not 1 <= sighting_window <= 3600:
+        errors.append("radio.sighting_window_sec must be between 1 and 3600")
+
+    candidate_limit = merged.get("candidate_limit")
+    if (
+        isinstance(candidate_limit, bool)
+        or not isinstance(candidate_limit, int)
+        or not 1 <= candidate_limit <= 64
+    ):
+        errors.append("radio.candidate_limit must be an integer between 1 and 64")
+    return merged
+
+
 def validate_config(raw):
     """Return a normalized config or raise ConfigError.
 
@@ -413,6 +492,9 @@ def validate_config(raw):
         ):
             errors.append("monitoring.stale_after_sec must be between 0.1 and 3600")
         config["monitoring"] = merged_monitoring
+
+    radio = config.get("radio", {})
+    config["radio"] = _validate_radio(radio, errors)
 
     normalized_profiles = {}
     for profile_id, profile in profiles.items():

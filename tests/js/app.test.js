@@ -121,6 +121,7 @@ const IDS = [
   "modal-sensor-info", "profile-list", "wiz-profile-title", "wiz-step-name",
   "btn-detect", "wiz-hint", "hub-profile-name", "hub-sensor-list", "hub-th-target",
   "wiz-candidate", "btn-wiz-confirm", "btn-wiz-skip",
+  "wiz-candidate-details", "wiz-radio-status",
   "hub-th-check", "hub-th-low", "hub-th-offroad", "hub-th-floor", "toast",
   "info-wheel-title", "info-sensor-id", "info-psi", "info-temp", "info-bat",
   "info-rssi", "info-last-seen", "info-reasons", "app-version",
@@ -356,6 +357,71 @@ test("sensor details show the battery state or an em dash", () => {
   app.lastTelemetry.tires.FL.battery = null;
   app.openSensorInfo("FL");
   assert.equal(document.getElementById("info-bat").textContent, "—");
+});
+
+function wizardMessage(overrides = {}) {
+  return {
+    v: PROTOCOL_VERSION,
+    state: "WIZARD",
+    config_status: "ok",
+    config_save_status: "ok",
+    config_revision: 1,
+    source: "live",
+    receiver_status: "running",
+    wizard_profile_id: "moto_dirt",
+    wizard_profile_name: "Moto",
+    wizard_policy: "live_repeated",
+    wizard_error: null,
+    wizard_error_seq: 0,
+    wizard_session: "session-1",
+    wizard_candidate: "C0FFEE",
+    wizard_candidate_protocol: 88,
+    wizard_candidate_rssi: -42.5,
+    wizard_candidate_sightings: 2,
+    wizard_candidate_last_seen_sec: 3,
+    wizard_saved_sensor: "A1B2C3",
+    detect_supported: false,
+    step: "FRONT",
+    step_num: 1,
+    total_steps: 2,
+    asset: "motocross",
+    layout: "2W_MOTO",
+    ...overrides,
+  };
+}
+
+test("live wizard shows candidate details and radio faults", () => {
+  const { app, document } = setup();
+  app.renderTelemetry(wizardMessage());
+  assert.equal(document.getElementById("wiz-candidate").textContent, "Candidate sensor: C0FFEE");
+  assert.match(document.getElementById("wiz-candidate-details").textContent, /Protocol 88/);
+  assert.match(document.getElementById("wiz-candidate-details").textContent, /2 sightings/);
+  assert.match(document.getElementById("wiz-candidate-details").textContent, /3s ago/);
+  assert.equal(document.getElementById("btn-wiz-confirm").disabled, false);
+  assert.equal(document.getElementById("wiz-radio-status").textContent, "");
+
+  app.renderTelemetry(wizardMessage({ receiver_status: "fault" }));
+  assert.match(document.getElementById("wiz-radio-status").textContent, /Radio fault/);
+});
+
+test("wizard commands carry the session token", async () => {
+  const { app } = setup();
+  const sent = [];
+  app.client.sendCommand = async (command, payload) => {
+    sent.push({ command, payload });
+    return { ok: true };
+  };
+  app.wizardStep = 0;
+  app.wizardSession = "session-1";
+  await app.sendWizardStep("wizard.confirm");
+  assert.deepEqual(sent, [{
+    command: "wizard.confirm",
+    payload: { step: 0, session: "session-1" },
+  }]);
+
+  app.wizardSession = null;
+  await app.sendWizardStep("wizard.skip");
+  assert.equal(sent.length, 1);
 });
 
 test("the updater uses the app's persistent storage", async () => {

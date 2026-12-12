@@ -89,6 +89,7 @@ test("alert and source labels are explicit", () => {
   assert.equal(reasonLabel("NO_DATA"), "NO DATA");
   assert.equal(sourceLabel("none"), "NO RECEIVER");
   assert.equal(sourceLabel("simulated"), "SIMULATED");
+  assert.equal(sourceLabel("live"), "LIVE");
 });
 
 test("threshold validation catches invalid values", () => {
