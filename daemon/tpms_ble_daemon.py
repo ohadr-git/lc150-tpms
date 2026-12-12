@@ -21,8 +21,8 @@ try:
     from tpms_transport import NotificationSender, TransportBusy
     from tpms_tuning import TELEMETRY_INTERVAL_SEC
     from tpms_security import SecurityController
-    from tpms_receiver import NoneReceiver, ReplayFixture, ReplayReceiver, SimulatedReceiver
-    from tpms_wizard import FirstUnassignedPolicy, PairingWizard
+    from tpms_receiver import LiveReceiver, NoneReceiver, ReplayFixture, ReplayReceiver, SimulatedReceiver
+    from tpms_wizard import FirstUnassignedPolicy, LiveLearnPolicy, PairingWizard
     from tpms_state import (
         apply_reading,
         new_tire_state,
@@ -48,8 +48,8 @@ except ImportError:
     from daemon.tpms_transport import NotificationSender, TransportBusy
     from daemon.tpms_tuning import TELEMETRY_INTERVAL_SEC
     from daemon.tpms_security import SecurityController
-    from daemon.tpms_receiver import NoneReceiver, ReplayFixture, ReplayReceiver, SimulatedReceiver
-    from daemon.tpms_wizard import FirstUnassignedPolicy, PairingWizard
+    from daemon.tpms_receiver import LiveReceiver, NoneReceiver, ReplayFixture, ReplayReceiver, SimulatedReceiver
+    from daemon.tpms_wizard import FirstUnassignedPolicy, LiveLearnPolicy, PairingWizard
     from daemon.tpms_state import (
         apply_reading,
         new_tire_state,
@@ -417,6 +417,15 @@ def _wizard_advance(payload, confirm):
     """
     if APP_STATE != "WIZARD" or wizard is None:
         raise ProtocolError("WIZARD_INACTIVE", "pairing wizard is not active")
+    session = payload.get("session")
+    expected_session = getattr(wizard, "session_id", None)
+    if (
+        not isinstance(session, str)
+        or len(session) > 128
+        or not isinstance(expected_session, str)
+        or session != expected_session
+    ):
+        raise ProtocolError("STALE_SESSION", "wizard session is stale")
     step = payload.get("step")
     if isinstance(step, bool) or not isinstance(step, int):
         raise ProtocolError("INVALID_PAYLOAD", "step must be an integer")
@@ -609,7 +618,7 @@ def _apply_command(command, payload):
             make_learn_policy(),
             existing_sensors=profile.get("sensors", {}),
         )
-        return {"id": profile_id, "policy": new_wizard.policy.name}, False, [
+        return {"id": profile_id, "policy": new_wizard.policy.name, "session": new_wizard.session_id}, False, [
             (_set_wizard_error, (None,)),
             (_set_wizard, (new_wizard,)),
             (_set_app_state, ("WIZARD",)),
@@ -797,8 +806,10 @@ def send_payload(payload, telemetry):
 
 def configure_receiver(source=None, replay_file=None):
     global receiver_source, receiver_status, receiver
-    source = source or os.environ.get("TPMS_RECEIVER", "none")
-    if source not in {"none", "simulated", "replay"}:
+    source = source or os.environ.get("TPMS_RECEIVER")
+    if not source:
+        source = "live" if config_data.get("radio", {}).get("enabled") else "none"
+    if source not in {"none", "simulated", "replay", "live"}:
         raise ValueError(f"unknown receiver source: {source}")
     if receiver is not None:
         receiver.stop()
@@ -810,12 +821,15 @@ def configure_receiver(source=None, replay_file=None):
     elif source == "simulated":
         receiver = SimulatedReceiver(lambda: config_data, lambda: SYSTEM_MODE)
         receiver_status = "running"
-    else:
+    elif source == "replay":
         fixture_path = replay_file or os.environ.get("TPMS_REPLAY_FILE")
         if not fixture_path:
             raise ValueError("TPMS_REPLAY_FILE is required for replay")
         receiver = ReplayReceiver(ReplayFixture.load(fixture_path))
         receiver_status = "loaded"
+    else:
+        receiver = LiveReceiver(config_data.get("radio", {}))
+        receiver_status = "starting"
     reset_readings()
     return receiver
 
@@ -823,10 +837,17 @@ def configure_receiver(source=None, replay_file=None):
 def make_learn_policy():
     """Return the pairing policy for the active receiver source.
 
-    Only simulated and replayed input have a policy today. A live receiver
-    must supply its own policy before the wizard can be used with it.
+    Live input must show repeated sightings before offering a candidate.
+    Simulated and replayed input keep the simple first-unassigned policy.
     """
-    # MOCK-SDR:learn-policy-selection
+    if receiver_source == "live":
+        radio = config_data.get("radio", {})
+        return LiveLearnPolicy(
+            min_sightings=radio.get("min_sightings", 2),
+            sighting_window_sec=radio.get("sighting_window_sec", 150),
+            candidate_limit=radio.get("candidate_limit", 8),
+            protocols=radio.get("protocols"),
+        )
     return FirstUnassignedPolicy()
 
 
@@ -834,16 +855,16 @@ def _offer_to_wizard(reading):
     """Offer a receiver reading as this wheel's candidate.
 
     Binding happens only when the phone sends wizard.confirm. Caller holds
-    state_lock.
+    state_lock. Returns True when the visible candidate was created or updated.
     """
     if APP_STATE != "WIZARD" or wizard is None:
-        return
-    wizard.offer(reading)
+        return False
+    return wizard.offer(reading) is not None
 
 
 def on_receiver_reading(reading):
     with state_lock:
-        _offer_to_wizard(reading)
+        offered = _offer_to_wizard(reading)
         applied = apply_reading(
             tires,
             config_data,
@@ -857,7 +878,10 @@ def on_receiver_reading(reading):
         )
         if not applied:
             logging.debug("Ignored reading from unknown or invalid sensor")
-    broadcast_telemetry()
+    # Unknown radio traffic must not create telemetry churn. A candidate
+    # update or a reading for a saved sensor does need to reach the phone.
+    if applied or offered:
+        broadcast_telemetry()
 
 
 def receiver_loop():
@@ -908,6 +932,37 @@ def build_telemetry_payload():
 
         if APP_STATE == "WIZARD" and wizard is not None:
             w_prof = config_data.get("profiles", {}).get(wizard.profile_id, {})
+            details = wizard.candidate_details or {}
+            candidate_rssi = details.get("rssi")
+            if (
+                not isinstance(candidate_rssi, (int, float))
+                or isinstance(candidate_rssi, bool)
+                or not math.isfinite(candidate_rssi)
+            ):
+                candidate_rssi = None
+            candidate_protocol = details.get("protocol")
+            if (
+                isinstance(candidate_protocol, bool)
+                or not isinstance(candidate_protocol, int)
+                or not 0 <= candidate_protocol <= 999
+            ):
+                candidate_protocol = None
+            candidate_sightings = details.get("sightings")
+            if (
+                isinstance(candidate_sightings, bool)
+                or not isinstance(candidate_sightings, int)
+                or not 0 <= candidate_sightings <= 1_000_000
+            ):
+                candidate_sightings = None
+            last_seen_mono = details.get("last_seen_mono")
+            if (
+                isinstance(last_seen_mono, (int, float))
+                and not isinstance(last_seen_mono, bool)
+                and math.isfinite(last_seen_mono)
+            ):
+                candidate_last_seen_sec = int(max(0, time.monotonic() - last_seen_mono))
+            else:
+                candidate_last_seen_sec = None
             # Validated configs always carry name, asset, layout and wheels, so
             # there is no fallback layout here to disagree with the profile.
             return {
@@ -923,7 +978,12 @@ def build_telemetry_payload():
                 "wizard_policy": wizard.policy.name,
                 "wizard_error": wizard_error,
                 "wizard_error_seq": wizard_error_seq,
+                "wizard_session": wizard.session_id,
                 "wizard_candidate": wizard.candidate,
+                "wizard_candidate_protocol": candidate_protocol,
+                "wizard_candidate_rssi": candidate_rssi,
+                "wizard_candidate_sightings": candidate_sightings,
+                "wizard_candidate_last_seen_sec": candidate_last_seen_sec,
                 "wizard_saved_sensor": wizard.current_sensor_id,
                 "detect_supported": bool(getattr(receiver, "supports_learn_request", False)),
                 "step": wizard.current_wheel or "DONE",

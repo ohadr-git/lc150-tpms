@@ -118,7 +118,10 @@ if ! getent group bluetooth >/dev/null 2>&1; then
     echo "deploy.sh: the bluetooth group is required" >&2
     exit 2
 fi
-sudo usermod -a -G bluetooth "$RUN_USER"
+if ! getent group plugdev >/dev/null 2>&1; then
+    sudo groupadd --system plugdev
+fi
+sudo usermod -a -G bluetooth,plugdev "$RUN_USER"
 if ! sudo -u "$RUN_USER" test -r "$INSTALL_DIR/daemon/tpms_ble_daemon.py"; then
     echo "deploy.sh: $RUN_USER cannot read $INSTALL_DIR." >&2
     echo "Install the checkout in a world-readable path such as /opt/lc150-tpms and rerun with --install-dir." >&2

@@ -26,6 +26,7 @@
     .source-badge { background: #1e293b; color: var(--text-muted); }
     .version-badge { background: #1e293b; color: var(--text-muted); }
     .source-simulated, .source-replay { background: rgba(234,179,8,.2); color: var(--warn); }
+    .source-live { background: rgba(34,197,94,.18); color: var(--ok); }
     .source-none { background: rgba(239,68,68,.15); color: var(--alert); }
     #viewport-container { flex: 1; position: relative; width: 100%; max-width: 500px; margin: 0 auto; display: flex; align-items: center; justify-content: center; padding: 10px; }
     #chassis-img { position: absolute; max-height: 240px; max-width: 140px; width: auto; height: auto; object-fit: contain; z-index: 1; pointer-events: none; }
@@ -180,7 +181,9 @@
       <h4 style="color:var(--offroad); margin-bottom:6px;" id="wiz-profile-title">CALIBRATION</h4>
       <h2 id="wiz-step-name" style="margin-bottom:10px;">STEP</h2>
       <p id="wiz-hint" style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">Waiting for sensor…</p>
-      <p id="wiz-candidate" style="font-size:13px; font-weight:700; margin-bottom:12px;"></p>
+      <p id="wiz-candidate" style="font-size:13px; font-weight:700; margin-bottom:4px;"></p>
+      <p id="wiz-candidate-details" style="font-size:11px; color:var(--text-muted); margin-bottom:8px;"></p>
+      <p id="wiz-radio-status" style="font-size:11px; color:var(--alert); margin-bottom:8px;"></p>
       <!-- MOCK-SDR:detect-button -->
       <button class="btn-primary" id="btn-detect" style="width:100%; margin-bottom:8px; padding:12px 0; display:none;">REQUEST DETECT</button>
       <button class="btn-primary" id="btn-wiz-confirm" style="width:100%; margin-bottom:8px; padding:12px 0;" disabled>CONFIRM</button>

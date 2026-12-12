@@ -7,7 +7,7 @@ Wants=bluetooth.target
 Type=simple
 User=${USER}
 Group=${GROUP}
-SupplementaryGroups=bluetooth
+SupplementaryGroups=bluetooth plugdev
 StateDirectory=lc150-tpms
 RuntimeDirectory=lc150-tpms
 Environment=TPMS_CONFIG_FILE=/var/lib/lc150-tpms/tpms_config.json
@@ -21,7 +21,7 @@ ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/var/lib/lc150-tpms /run/lc150-tpms
 ReadOnlyPaths=${INSTALL_DIR}
-RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH
+RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH AF_NETLINK AF_INET
 CapabilityBoundingSet=
 AmbientCapabilities=
 
